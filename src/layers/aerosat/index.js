@@ -1,7 +1,11 @@
 // Specialist domain: AeroSat · Hava & Uzay (aerosat)
-// Drop-in module — register new OSINT layers via registry.registerLayer({ ... }) without editing main.js or index.html.
-// Recommended groups: aviation, space
+// Registers Sprint 1 verified live OSINT aviation & space layers via central registry.
+import { registerMilitaryFlights } from './militaryFlights.js';
+import { registerTurkishSats } from './turkishSats.js';
+import { registerSpaceWeatherLaunches } from './spaceWeatherLaunches.js';
 
-export function register(/* ctx, registry */) {
-  // Phase 1 specialist layers will be registered here.
+export function register(ctx, registry) {
+  registerMilitaryFlights(ctx, registry);
+  registerTurkishSats(ctx, registry);
+  registerSpaceWeatherLaunches(ctx, registry);
 }
