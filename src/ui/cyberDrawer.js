@@ -1,0 +1,280 @@
+// "Siber İstihbarat Özet Çekmecesi" — IODA Outages, CISA KEV, Spamhaus/Feodo/ET/Tor + Source Reliability Badges
+
+function formatTsi(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  try {
+    return new Intl.DateTimeFormat('tr-TR', {
+      timeZone: 'Europe/Istanbul',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d) + ' TSİ';
+  } catch {
+    return d.toLocaleString('tr-TR');
+  }
+}
+
+export function createCyberDrawer(ctx, store, opts = {}) {
+  const { escapeHtml, fmt } = ctx;
+  let open = false;
+  let activeTab = 'outages'; // 'outages' | 'kev' | 'threats' | 'sources'
+
+  const drawer = document.createElement('aside');
+  drawer.id = 'tac-cyber-drawer';
+  drawer.className = 'tac-drawer';
+  drawer.hidden = true;
+  drawer.innerHTML = `
+    <div class="tac-head">
+      <div class="tac-head-title">
+        <h3>Siber İstihbarat Özeti</h3>
+        <div class="tac-head-sub" id="tac-cyber-sub">Canlı kamu OSINT akışları yükleniyor…</div>
+      </div>
+      <div class="tac-head-actions">
+        <button type="button" class="tac-icon-btn" id="tac-cyber-refresh" title="Yenile">↻</button>
+        <button type="button" class="tac-icon-btn" id="tac-cyber-close" title="Kapat">×</button>
+      </div>
+    </div>
+    <div class="tac-tabs" role="tablist">
+      <button type="button" class="tac-tab on" data-tab="outages">Kesintiler</button>
+      <button type="button" class="tac-tab" data-tab="kev">CISA KEV</button>
+      <button type="button" class="tac-tab" data-tab="threats">Tehditler</button>
+      <button type="button" class="tac-tab" data-tab="sources">Kaynaklar</button>
+    </div>
+    <div class="tac-body" id="tac-cyber-body"></div>
+    <div class="tac-foot">
+      <span class="tac-badge tac-badge-live" id="tac-cyber-rel">CANLI · KAMU API</span>
+      <span id="tac-cyber-updated">Güncelleme: —</span>
+    </div>
+  `;
+  document.body.appendChild(drawer);
+
+  const bodyEl = drawer.querySelector('#tac-cyber-body');
+  const subEl = drawer.querySelector('#tac-cyber-sub');
+  const updatedEl = drawer.querySelector('#tac-cyber-updated');
+  const relEl = drawer.querySelector('#tac-cyber-rel');
+
+  function render() {
+    const data = store.getData();
+    if (!data) {
+      bodyEl.innerHTML = '<div class="tac-empty">Canlı siber tehdit ve kesinti verileri alınıyor…</div>';
+      return;
+    }
+
+    const outages = data.ioda?.outages || [];
+    const asnAlerts = data.ioda?.asnAlerts || [];
+    const kev = data.kev || { totalCount: 0, ransomwareCount: 0, latest: [] };
+    const th = data.threats || {};
+    const markers = th.markers || [];
+    const sources = data.sources || {};
+
+    const okSources = Object.values(sources).filter((s) => s?.ok).length;
+    subEl.textContent = `${okSources} canlı kaynak · ${outages.length} ülke kesintisi · ${fmt(kev.totalCount || 0)} KEV`;
+    updatedEl.textContent = `Son: ${formatTsi(data.fetchedAt)}`;
+    relEl.className = data.stale ? 'tac-badge tac-badge-warn' : 'tac-badge tac-badge-live';
+    relEl.textContent = data.stale ? 'GECİKMELİ · ÖNBELLEK' : 'CANLI · KAMU API';
+
+    if (activeTab === 'outages') {
+      const kpi = `
+        <div class="tac-kpi-grid">
+          <div class="tac-kpi"><span>Ülke Kesinti</span><strong class="crit">${outages.length}</strong></div>
+          <div class="tac-kpi"><span>Kritik Seviye</span><strong class="crit">${data.ioda?.criticalCount || 0}</strong></div>
+          <div class="tac-kpi"><span>ASN / BGP</span><strong class="warn">${asnAlerts.length}</strong></div>
+        </div>
+      `;
+
+      const countryCards = outages.map((o) => `
+        <div class="tac-card clickable" data-outage-id="${escapeHtml(o.id)}">
+          <div class="tac-card-top">
+            <span class="tac-card-title">${escapeHtml(o.countryName)} (${escapeHtml(o.countryCode)})</span>
+            <span class="tac-badge ${o.level === 'critical' ? 'tac-badge-crit' : 'tac-badge-warn'}">${o.level === 'critical' ? 'KRİTİK' : 'UYARI'}${o.dropPct != null ? ` -${o.dropPct}%` : ''}</span>
+          </div>
+          <div class="tac-card-meta">
+            <span>Veri: ${escapeHtml(o.datasource)}</span>
+            <span>· ${o.alertCount || 1} uyarı</span>
+            <span>· ${formatTsi(o.time)}</span>
+          </div>
+        </div>
+      `).join('');
+
+      const asnRows = asnAlerts.slice(0, 10).map((a) => `
+        <div class="tac-card">
+          <div class="tac-card-top">
+            <span class="tac-card-title">${escapeHtml(a.name)}</span>
+            <span class="tac-badge ${a.level === 'critical' ? 'tac-badge-crit' : 'tac-badge-warn'}">${escapeHtml(a.datasource)}${a.dropPct != null ? ` -${a.dropPct}%` : ''}</span>
+          </div>
+          <div class="tac-card-meta">
+            <span>ASN ${escapeHtml(String(a.asn))}</span>
+            <span>· Değer: ${a.value} / ${a.historyValue}</span>
+            <span>· ${formatTsi(a.time)}</span>
+          </div>
+        </div>
+      `).join('');
+
+      bodyEl.innerHTML = `
+        ${kpi}
+        <div class="tac-section-title">Ülke Bazlı IODA Kesintileri (Haritada Odaklan)</div>
+        ${countryCards || '<div class="tac-empty">Son 24 saatte ülke bazlı IODA kesinti uyarısı yok.</div>'}
+        ${asnRows ? `<div class="tac-section-title">Son BGP / ASN Kesinti Uyarıları</div>${asnRows}` : ''}
+      `;
+
+      bodyEl.querySelectorAll('[data-outage-id]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const id = el.dataset.outageId;
+          const o = outages.find((x) => x.id === id);
+          if (!o) return;
+          if (ctx.registry) ctx.registry.toggle('cyber-outages', true);
+          if (ctx.selection) ctx.selection.select('cyber-outage', o.id, true);
+          else ctx.flyTo(o.lat, o.lon, 2.2e6);
+        });
+      });
+    } else if (activeTab === 'kev') {
+      const kpi = `
+        <div class="tac-kpi-grid">
+          <div class="tac-kpi"><span>Toplam KEV</span><strong class="cyan">${fmt(kev.totalCount || 0)}</strong></div>
+          <div class="tac-kpi"><span>Fidye Yazılımı</span><strong class="crit">${fmt(kev.ransomwareCount || 0)}</strong></div>
+          <div class="tac-kpi"><span>Katalog</span><strong style="font-size:12px">${escapeHtml(kev.catalogVersion || '—')}</strong></div>
+        </div>
+      `;
+      const cards = (kev.latest || []).map((v) => `
+        <div class="tac-card">
+          <div class="tac-card-top">
+            <span class="tac-card-title">${escapeHtml(v.cveID)} · ${escapeHtml(v.vendor)}</span>
+            <span class="tac-badge ${v.ransomware === 'Known' ? 'tac-badge-crit' : 'tac-badge-open'}">${v.ransomware === 'Known' ? 'RANSOMWARE' : escapeHtml(v.dateAdded)}</span>
+          </div>
+          <div class="tac-card-meta">
+            <span>${escapeHtml(v.product)}</span>
+            <span>· Ekleme: ${escapeHtml(v.dateAdded)}</span>
+            ${v.dueDate ? `<span>· Son: ${escapeHtml(v.dueDate)}</span>` : ''}
+          </div>
+          <div class="tac-card-desc">${escapeHtml(v.name || v.description)}</div>
+        </div>
+      `).join('');
+
+      bodyEl.innerHTML = `
+        ${kpi}
+        <div class="tac-section-title">CISA KEV — En Yeni İstismar Edilen Zafiyetler</div>
+        ${cards || '<div class="tac-empty">CISA KEV verisi alınamadı.</div>'}
+      `;
+    } else if (activeTab === 'threats') {
+      const kpi = `
+        <div class="tac-kpi-grid">
+          <div class="tac-kpi"><span>Spamhaus DROP</span><strong class="crit">${fmt(th.spamhaus?.totalCount || 0)}</strong></div>
+          <div class="tac-kpi"><span>ET Ele Geçirilmiş</span><strong class="warn">${fmt(th.emergingThreats?.totalCount || 0)}</strong></div>
+          <div class="tac-kpi"><span>Tor Çıkış</span><strong class="cyan">${fmt(th.tor?.totalCount || 0)}</strong></div>
+        </div>
+      `;
+
+      const feodoSummary = `
+        <div class="tac-card">
+          <div class="tac-card-top">
+            <span class="tac-card-title">Feodo Tracker Botnet C2</span>
+            <span class="tac-badge tac-badge-crit">${th.feodo?.onlineCount || 0} AKTİF / ${th.feodo?.totalCount || 0} TOPLAM</span>
+          </div>
+          <div class="tac-card-meta">
+            <span>Kaynak: Abuse.ch Feodo Tracker</span>
+            <span>· Haritada konumlandırılmış: ${markers.length} düğüm</span>
+          </div>
+        </div>
+      `;
+
+      const markerCards = markers.slice(0, 35).map((m) => {
+        const badgeCls = m.kind === 'c2' ? 'tac-badge-crit' : m.kind === 'tor' ? 'tac-badge-violet' : 'tac-badge-warn';
+        const kindTxt = m.kind === 'c2' ? (m.malware || 'C2') : m.kind === 'tor' ? 'TOR EXIT' : 'ET IP';
+        return `
+          <div class="tac-card clickable" data-marker-id="${escapeHtml(m.id)}">
+            <div class="tac-card-top">
+              <span class="tac-card-title">${escapeHtml(m.ip)}${m.port ? ':' + m.port : ''}</span>
+              <span class="tac-badge ${badgeCls}">${escapeHtml(kindTxt)}</span>
+            </div>
+            <div class="tac-card-meta">
+              <span>${escapeHtml([m.city, m.country].filter(Boolean).join(', ') || m.countryCode || '—')}</span>
+              ${m.asn ? `<span>· ${escapeHtml(m.asn)}</span>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      bodyEl.innerHTML = `
+        ${kpi}
+        ${feodoSummary}
+        <div class="tac-section-title">Konumlandırılmış Canlı Tehdit & Tor Düğümleri (Tıkla → Odaklan)</div>
+        ${markerCards || '<div class="tac-empty">Haritalanmış tehdit düğümü bulunamadı.</div>'}
+      `;
+
+      bodyEl.querySelectorAll('[data-marker-id]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const id = el.dataset.markerId;
+          const m = markers.find((x) => x.id === id);
+          if (!m) return;
+          if (ctx.registry) ctx.registry.toggle('cyber-threats', true);
+          if (ctx.selection) ctx.selection.select('cyber-threat', m.id, true);
+          else ctx.flyTo(m.lat, m.lon, 6e5);
+        });
+      });
+    } else {
+      const rows = Object.entries(sources).map(([, s]) => {
+        const badge = s.ok
+          ? '<span class="tac-badge tac-badge-live">CANLI · KAMU API</span>'
+          : s.mode === 'optional-no-key'
+            ? '<span class="tac-badge tac-badge-open">İSTEĞE BAĞLI</span>'
+            : '<span class="tac-badge tac-badge-crit">HATA</span>';
+        const detail = s.ok
+          ? `${fmt(s.count || 0)} kayıt · ${s.latencyMs || 0} ms`
+          : escapeHtml(s.error || 'Anahtar tanımlı değil');
+        return `
+          <div class="tac-source-row">
+            <div>
+              <div style="font-weight:700;color:var(--tac-text)">${escapeHtml(s.label || '')}</div>
+              <div style="font-size:10px;color:var(--tac-muted)">${detail}</div>
+            </div>
+            ${badge}
+          </div>
+        `;
+      }).join('');
+
+      bodyEl.innerHTML = `
+        <div class="tac-section-title">Kaynak Güvenilirlik Doğrulaması</div>
+        ${rows}
+        <div class="tac-card">
+          <div class="tac-card-desc">Tüm veriler doğrudan doğrulanmış kamu OSINT uç noktalarından alınır. Sahte siber saldırı animasyonu veya sentetik veri kullanılmaz.</div>
+        </div>
+      `;
+    }
+  }
+
+  drawer.querySelectorAll('.tac-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.dataset.tab;
+      drawer.querySelectorAll('.tac-tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === activeTab));
+      render();
+    });
+  });
+
+  drawer.querySelector('#tac-cyber-close').addEventListener('click', () => setOpen(false));
+  drawer.querySelector('#tac-cyber-refresh').addEventListener('click', () => {
+    subEl.textContent = 'Canlı veriler yenileniyor…';
+    store.refresh(true);
+  });
+
+  function setOpen(next) {
+    open = !!next;
+    drawer.hidden = !open;
+    if (open) render();
+    opts.onToggle?.(open);
+  }
+
+  store.subscribe(() => {
+    if (open) render();
+  });
+
+  return {
+    isOpen: () => open,
+    setOpen,
+    toggle: () => setOpen(!open),
+    render,
+  };
+}
