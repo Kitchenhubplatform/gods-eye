@@ -1,4 +1,5 @@
 import { send, query, fetchWithTimeout } from './_util.js';
+import { readBridge, BRIDGE_SOURCE } from './_bridge.js';
 
 const IETT_SOAP_URL = 'https://api.ibb.gov.tr/iett/FiloDurum/SeferGerceklesme.asmx';
 const METRO_LINES_URL = 'https://api.ibb.gov.tr/MetroIstanbul/api/MetroMobile/V2/GetLines';
@@ -299,6 +300,48 @@ export default async function handler(req, res) {
       : 'public, s-maxage=20, stale-while-revalidate=60',
     'access-control-allow-origin': '*',
   };
+
+  // 1) TR-IP bridge cache in Supabase (İBB blocks/times out from Vercel US region).
+  try {
+    if (type === 'infra') {
+      const row = await readBridge('istanbul_transit_infra', 4000);
+      const p = row?.payload;
+      if (p && row.ageMs < 24 * 3600 * 1000 && ((p.metroLines || []).length || (p.piers || []).length)) {
+        return send(res, 200, { ...p, type: 'infra', bridgeSource: BRIDGE_SOURCE, bridgeUpdatedAt: row.updatedAt }, hdrs);
+      }
+    } else if (type === 'all' || type === 'bus' || type === 'metrobus') {
+      const row = await readBridge('istanbul_transit_vehicles', 4000);
+      const p = row?.payload;
+      if (p && row.ageMs < 15 * 60 * 1000 && ((p.metrobus || []).length || (p.buses || []).length)) {
+        if (type === 'metrobus') {
+          return send(res, 200, {
+            type: 'metrobus',
+            source: p.source,
+            fetchedAt: p.fetchedAt,
+            count: (p.metrobus || []).length,
+            lineCounts: p.metrobusLineCounts || {},
+            metrobus: p.metrobus || [],
+            bridgeSource: BRIDGE_SOURCE,
+            bridgeUpdatedAt: row.updatedAt,
+          }, hdrs);
+        }
+        let buses = Array.isArray(p.buses) ? p.buses : [];
+        if (movingOnly) buses = buses.filter((b) => b.hiz > 0);
+        buses = buses.slice(0, limit);
+        const metrobus = type === 'bus' ? [] : (p.metrobus || []);
+        return send(res, 200, {
+          ...p,
+          type,
+          metrobus,
+          metrobusCount: type === 'bus' ? 0 : (p.metrobus || []).length,
+          buses,
+          busReturned: buses.length,
+          bridgeSource: BRIDGE_SOURCE,
+          bridgeUpdatedAt: row.updatedAt,
+        }, hdrs);
+      }
+    }
+  } catch { /* fall through to direct İBB fetch */ }
 
   try {
     if (type === 'infra') {

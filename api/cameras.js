@@ -1,6 +1,7 @@
 // Verified public live cameras API: City of Austin Open Data + verified ALLEYSONME & Caltrans open .m3u8 streams.
 // Strict policy: public cameras only — no face recognition, no license plate reading, no person tracking.
 import { send, query, fetchWithTimeout } from './_util.js';
+import { readBridge, BRIDGE_SOURCE } from './_bridge.js';
 
 const AUSTIN_API = 'https://data.austintexas.gov/resource/b4k4-adkb.json';
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -226,6 +227,17 @@ function inBbox(lat, lon, b) {
   return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
 }
 
+// İBB cameras: Supabase TR bridge first (fresh < 24 h), then direct İBB fetch.
+async function fetchIbbCamerasBridged() {
+  const row = await readBridge('ibb_cameras', 4000);
+  const cams = row?.payload?.cameras;
+  if (Array.isArray(cams) && cams.length && row.ageMs < 24 * 3600 * 1000) {
+    return { cameras: cams, ok: true, cached: true, bridge: true, bridgeUpdatedAt: row.updatedAt };
+  }
+  const direct = await fetchIbbCameras();
+  return { ...direct, bridge: false };
+}
+
 async function fetchIbbCameras() {
   const now = Date.now();
   if (ibbCache.data && now - ibbCache.fetchedAt < NEARBY_TTL_MS) return { cameras: ibbCache.data, ok: true, cached: true };
@@ -408,7 +420,7 @@ async function handleNearby(req, res, params, lat, lon) {
   const liveNearby = allLiveSorted.filter((c) => c.distanceKm <= radius);
 
   const [ibb, osm, probe] = await Promise.all([
-    istanbulArea ? fetchIbbCameras() : Promise.resolve({ cameras: [], ok: true, skipped: true }),
+    istanbulArea ? fetchIbbCamerasBridged() : Promise.resolve({ cameras: [], ok: true, skipped: true }),
     wantOsm ? fetchOsmSurveillance(lat, lon, radius) : Promise.resolve({ nodes: [], ok: true, skipped: true }),
     istanbulArea ? probeIbbVideoHost() : Promise.resolve({ ok: null, detail: 'skipped' }),
   ]);
@@ -447,7 +459,7 @@ async function handleNearby(req, res, params, lat, lon) {
       sources: {
         live: { austinLive: austin.live },
         ibb: istanbulArea
-          ? { ok: ibb.ok, total: (ibb.cameras || []).length, error: ibb.error || null, videoHostReachable: probe.ok, videoHostDetail: probe.detail }
+          ? { ok: ibb.ok, total: (ibb.cameras || []).length, error: ibb.error || null, videoHostReachable: probe.ok, videoHostDetail: probe.detail, bridgeSource: ibb.bridge ? BRIDGE_SOURCE : null, bridgeUpdatedAt: ibb.bridgeUpdatedAt || null }
           : { skipped: true },
         osm: { ok: osm.ok, error: osm.error || null, endpoint: osm.endpoint || null, osmTimestamp: osm.osmTimestamp || null, cached: !!osm.cached },
       },

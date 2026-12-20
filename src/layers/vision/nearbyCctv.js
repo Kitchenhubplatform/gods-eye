@@ -160,6 +160,11 @@ export function initNearbyCctv(ctx) {
             state.ibb = (j.ibbCameras || []).map(stripDist);
             state.osm = (j.osmCameras || []).map(stripDist);
             state.ibbVideoReachable = j.sources?.ibb?.videoHostReachable ?? null;
+            // Server returned no İBB cameras (e.g. bridge stale + İBB unreachable from server): try browser-direct İBB (CORS *).
+            if (!state.ibb.length && haversineKm(lat, lon, 41.01, 28.98) <= 90) {
+              const direct = await directIbb(lat, lon);
+              if (direct.length) state.ibb = direct;
+            }
             if (!j.sources?.osm?.ok && !state.osm.length) {
               const d = await directOsm(lat, lon, radiusKm);
               if (d) state.osm = d;
