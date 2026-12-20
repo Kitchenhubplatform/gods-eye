@@ -1,7 +1,9 @@
-// Specialist domain: Vision · Kamera, Ulaşım & Medya (vision)
-// Drop-in module — register new OSINT layers via registry.registerLayer({ ... }) without editing main.js or index.html.
-// Recommended groups: camera, transit, media
+// Vision specialist domain: verified public live cameras (Austin Open Data + ALLEYSONME + Caltrans HLS)
+// and verified global & Turkish live news TV/radio streams with automated HLS health checks.
+import { registerCamerasLayer } from './cameras.js';
+import { registerMediaLayer } from './media.js';
 
-export function register(/* ctx, registry */) {
-  // Phase 1 specialist layers will be registered here.
+export function register(ctx, registry) {
+  registerCamerasLayer(ctx, registry);
+  registerMediaLayer(ctx, registry);
 }
