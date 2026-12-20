@@ -1,7 +1,78 @@
 // Specialist domain: Maritime · Deniz & Altyapı (maritime)
-// Drop-in module — register new OSINT layers via registry.registerLayer({ ... }) without editing main.js or index.html.
-// Recommended groups: maritime, infra
+// Registers maritime layers into the central registry (group: 'maritime') without editing main.js or index.html.
 
-export function register(/* ctx, registry */) {
-  // Phase 1 specialist layers will be registered here.
+import { createAisLayer, AIS_LABEL } from './ais.js';
+import { createChokepointsLayer } from './chokepoints.js';
+import { createCablesLayer } from './cables.js';
+
+export function register(ctx, registry) {
+  const ais = createAisLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-ais',
+    group: 'maritime',
+    name: AIS_LABEL,
+    icon: '⛴',
+    color: '#69f0ae',
+    sourceBadge: 'Digitraffic',
+    reliabilityLabel: ctx.RELIABILITY.LIVE,
+    defaultOn: false,
+    mobileDefault: false,
+    refreshMs: 30000,
+    subHtml: ais.subHtml,
+    init: ais.init,
+    enable: ais.enable,
+    disable: ais.disable,
+    refresh: ais.refresh,
+    pick: ais.pick,
+    highlight: ais.highlight,
+    unhighlight: ais.unhighlight,
+    getPosition: ais.getPosition,
+    search: ais.search,
+    count: ais.count,
+  });
+
+  const chokes = createChokepointsLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-chokepoints',
+    group: 'maritime',
+    name: 'Stratejik boğazlar ve kanallar',
+    icon: '⚓',
+    color: '#ffb300',
+    sourceBadge: 'Coğrafi referans',
+    reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+    defaultOn: true,
+    mobileDefault: true,
+    subHtml: chokes.subHtml,
+    init: chokes.init,
+    enable: chokes.enable,
+    disable: chokes.disable,
+    pick: chokes.pick,
+    getPosition: chokes.getPosition,
+    search: chokes.search,
+    count: chokes.count,
+  });
+
+  const cables = createCablesLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-cables',
+    group: 'maritime',
+    name: 'Denizaltı kabloları + iniş noktaları',
+    icon: '〰',
+    color: '#00e5ff',
+    sourceBadge: 'TeleGeography',
+    reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+    defaultOn: false,
+    mobileDefault: false,
+    subHtml: cables.subHtml,
+    init: cables.init,
+    enable: cables.enable,
+    disable: cables.disable,
+    pick: cables.pick,
+    highlight: cables.highlight,
+    unhighlight: cables.unhighlight,
+    onDeselect: cables.onDeselect,
+    getPosition: cables.getPosition,
+    search: cables.search,
+    count: cables.count,
+  });
 }
