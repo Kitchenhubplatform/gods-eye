@@ -1,7 +1,371 @@
-// Specialist domain: GeoWatch · Afet & Çevre (geowatch)
-// Drop-in module — register new OSINT layers via registry.registerLayer({ ... }) without editing main.js or index.html.
-// Recommended groups: seismic, disaster, weather
+// GeoWatch · Afet & Çevre layers
+//  1) gw-quakes : Türkiye & Küresel Birleşik Deprem (AFAD + Kandilli + EMSC, tekilleştirilmiş)
+//  2) gw-gdacs  : GDACS Küresel Afet Uyarıları (deprem, sel, siklon, volkan, kuraklık, orman yangını)
+//  3) gw-firms  : NASA FIRMS canlı orman yangını / termal sıcak noktalar (MODIS 24h)
+// Data comes from /api/disasters (Vercel / vite local API). On the static GitHub Pages build (no /api) or if the
+// proxy fails, the same pipeline module fetches CORS-enabled upstreams directly (AFAD via its CORS mirror).
+import {
+  buildQuakes, buildGdacs, buildFirms, parseFirmsCsv, FIRMS_URL, GDACS_TYPES, TR_REGION_BBOX, inBBox, toTurkeyTime,
+} from './pipeline.js';
 
-export function register(/* ctx, registry */) {
-  // Phase 1 specialist layers will be registered here.
+const SRC_LABEL = { AFAD: 'AFAD', KANDILLI: 'Kandilli', EMSC: 'EMSC' };
+const ALERT_COLOR = { Red: '#ff2a45', Orange: '#ff9a1f', Green: '#3ddc84' };
+const ALERT_TR = { Red: 'Kırmızı', Orange: 'Turuncu', Green: 'Yeşil' };
+const HAZARD_GLYPH = { EQ: '◉', TC: '🌀', FL: '🌊', VO: '🌋', DR: '☀', WF: '🔥', TS: '🌊' };
+
+export function register(ctx, registry) {
+  if (!ctx || !registry) return;
+  const { Cesium, scene } = ctx;
+  const esc = ctx.escapeHtml || ((s) => String(s));
+  const fmt = ctx.fmt || ((n) => String(n));
+  const REL = ctx.RELIABILITY || { LIVE: 'CANLI', DELAYED: 'GECİKMİŞ', STALE: 'ESKİ', OPEN_DATA: 'AÇIK VERİ' };
+  const link = (url, text) => url ? `<a target="_blank" rel="noopener" href="${esc(url)}">${esc(text)} ↗</a>` : '—';
+  const pos = (lat, lon, h = 0) => Cesium.Cartesian3.fromDegrees(lon, lat, h);
+  const css = (c, a = 1) => Cesium.Color.fromCssColorString(c).withAlpha(a);
+
+  // ───────── data access with fallback ─────────
+  async function getData(type, direct, extra = '') {
+    const path = ctx.api ? ctx.api(`disasters?type=${type}${extra}`) : null;
+    if (path) {
+      try {
+        const r = await ctx.fetchWithRetry(path, { timeoutMs: 30000, retries: 0, parse: 'json', source: `geowatch-${type}` });
+        if (r?.data && !r.data.error) return { data: r.data, via: 'proxy' };
+      } catch (e) { /* fall through to direct */ }
+    }
+    return { data: await direct(), via: ctx.STATIC ? 'doğrudan' : 'doğrudan (proxy hatası)' };
+  }
+
+  function sourceHealth(sources) {
+    if (!sources) return '';
+    return Object.entries(sources).map(([k, v]) => `${k.toUpperCase()} ${v.ok ? fmt(v.count) : '✗'}`).join(' · ');
+  }
+  function healthReliability(sources, base = REL.LIVE) {
+    const vals = Object.values(sources || {});
+    if (!vals.length) return base;
+    return vals.every((v) => v.ok) ? base : (vals.some((v) => v.ok) ? REL.DELAYED : REL.STALE);
+  }
+
+  // ═════════════════════════ 1) Unified earthquakes ═════════════════════════
+  const quakeState = { points: null, halo: null, recs: new Map(), enabled: false, entry: null, last: null };
+
+  function magColor(m, ageH) {
+    const c = m >= 6 ? '#ff1744' : m >= 5 ? '#ff2a45' : m >= 4 ? '#ff6a3d' : m >= 3 ? '#ffa040' : m >= 2 ? '#ffd166' : '#ffe9a8';
+    return css(c, Math.max(0.35, 0.95 - ageH / 72));
+  }
+  const magSize = (m) => Math.min(34, 4 + Math.max(0, m) ** 2 * 1.1);
+
+  function quakeInfo(key) {
+    const r = quakeState.recs.get(key); if (!r) return null;
+    const e = r.e;
+    const reports = (e.reports || []).map((x) => `${esc(SRC_LABEL[x.src] || x.src)} M${x.mag ?? '—'}${x.depth != null ? ' · ' + fmt(x.depth, 1) + ' km' : ''}`).join('<br>');
+    return {
+      kind: 'DEPREM · BİRLEŞİK',
+      title: `M${e.mag != null ? Number(e.mag).toFixed(1) : '—'} · ${e.place || ''}`,
+      sourceBadge: (e.sources || [e.source]).map((s) => SRC_LABEL[s] || s).join(' + '),
+      reliabilityLabel: e.reliability || REL.LIVE,
+      trackable: false,
+      range: e.turkey ? 4e5 : 9e5,
+      position: r.pt.position,
+      rows: [
+        ['Büyüklük', `${e.mag != null ? Number(e.mag).toFixed(1) : '—'} ${e.magType ? String(e.magType).toLowerCase() : ''}`],
+        ['Derinlik', e.depth != null ? `${fmt(e.depth, 1)} km` : '—'],
+        ['Zaman (TSİ)', esc(e.timeTR || toTurkeyTime(e.timeMs) || '—')],
+        ['Zaman (UTC)', esc(new Date(e.timeMs).toISOString().replace('T', ' ').slice(0, 19))],
+        ['Konum', `${e.lat.toFixed(3)}, ${e.lon.toFixed(3)}`],
+        ['Birincil kaynak', esc(SRC_LABEL[e.source] || e.source) + (e.turkey ? ' (Türkiye önceliği: AFAD/Kandilli)' : '')],
+        ['Eşleşen kaynaklar', esc((e.sources || []).map((s) => SRC_LABEL[s] || s).join(', '))],
+        ['Kaynak raporları', reports || '—'],
+        ['Güvenilirlik', esc(e.reliability || '—')],
+        ['Bağlantı', link(e.url, SRC_LABEL[e.source] || e.source)],
+      ],
+    };
+  }
+
+  async function refreshQuakes() {
+    const { data, via } = await getData('quakes', () => buildQuakes({ days: 3, afadMirror: !!ctx.STATIC }));
+    const st = quakeState;
+    st.points.removeAll(); st.halo.removeAll(); st.recs.clear();
+    const now = Date.now();
+    for (const e of data.events || []) {
+      if (e.lat == null || e.lon == null) continue;
+      const m = Math.max(0, e.mag || 0);
+      const ageH = (now - e.timeMs) / 3.6e6;
+      const p = pos(e.lat, e.lon);
+      const pt = st.points.add({
+        position: p, pixelSize: magSize(m), color: magColor(m, ageH),
+        outlineColor: e.turkey ? css('#00e5ff', 0.95) : css('#ffffff', 0.35), outlineWidth: e.turkey ? 1.5 : (m >= 4.5 ? 1.5 : 0),
+        id: { kind: 'gw-quake', key: e.id }, show: st.enabled, disableDepthTestDistance: 0,
+      });
+      let halo = null;
+      if (m >= 4) {
+        halo = st.halo.add({
+          position: p, pixelSize: magSize(m) + 12, color: css(m >= 5 ? '#ff2a45' : '#ff6a3d', 0.18),
+          outlineColor: css('#ff2a45', 0.7), outlineWidth: 1.5, id: { kind: 'gw-quake', key: e.id }, show: st.enabled,
+        });
+      }
+      st.recs.set(e.id, { e, pt, halo });
+    }
+    st.last = data;
+    const n = st.recs.size;
+    st.entry?.setCount(st.enabled ? n : 0);
+    const c = data.counts || {};
+    st.entry?.setStatus('ok', `DEPREM TR/KÜRESEL · ${sourceHealth(data.sources)} · ${fmt(n)} olay (TR ${fmt(c.turkey ?? 0)}) · tekilleştirilen ${fmt(data.dedup?.merged ?? 0)} · ${ctx.timeStr(new Date())} (${via})`,
+      { reliabilityLabel: healthReliability(data.sources) });
+    if (ctx.selection?.getSelected?.()?.kind === 'gw-quake') ctx.selection.renderInfo();
+  }
+
+  registry.registerLayer({
+    id: 'gw-quakes',
+    name: 'Deprem TR & Küresel (Birleşik)',
+    category: 'seismic',
+    icon: '◎',
+    color: '#ff6a3d',
+    sourceBadge: 'AFAD · Kandilli · EMSC',
+    reliabilityLabel: REL.LIVE,
+    defaultOn: true,
+    mobileDefault: true,
+    refreshMs: 60_000,
+    init: () => {
+      quakeState.halo = scene.primitives.add(new Cesium.PointPrimitiveCollection());
+      quakeState.points = scene.primitives.add(new Cesium.PointPrimitiveCollection());
+      quakeState.entry = registry.get('gw-quakes');
+    },
+    enable: async () => {
+      quakeState.enabled = true;
+      quakeState.points.show = true; quakeState.halo.show = true;
+      if (!quakeState.recs.size) await refreshQuakes();
+      else quakeState.entry?.setCount(quakeState.recs.size);
+    },
+    disable: () => {
+      quakeState.enabled = false;
+      quakeState.points.show = false; quakeState.halo.show = false;
+      quakeState.entry?.setCount(0);
+    },
+    refresh: () => refreshQuakes(),
+    count: () => (quakeState.enabled ? quakeState.recs.size : 0),
+    pick: (kind, key) => (kind === 'gw-quake' ? quakeInfo(key) : null),
+    getPosition: (key) => quakeState.recs.get(key)?.pt.position || null,
+    highlight: (key) => { const r = quakeState.recs.get(key); if (r) { r.prev = [r.pt.outlineWidth, r.pt.outlineColor]; r.pt.outlineWidth = 3; r.pt.outlineColor = Cesium.Color.WHITE; } },
+    unhighlight: (key) => { const r = quakeState.recs.get(key); if (r?.prev) { r.pt.outlineWidth = r.prev[0]; r.pt.outlineColor = r.prev[1]; } },
+    search: (q) => {
+      if (!quakeState.enabled || !q) return [];
+      const s = q.toLocaleLowerCase('tr-TR'); const out = [];
+      for (const [id, r] of quakeState.recs) {
+        if ((r.e.place || '').toLocaleLowerCase('tr-TR').includes(s)) {
+          out.push({ label: `M${r.e.mag ?? '—'} ${r.e.place}`, hint: `◎ deprem · ${(r.e.sources || []).join('+')}`, go: () => ctx.selection?.select('gw-quake', id, true) });
+          if (out.length >= 4) break;
+        }
+      }
+      return out;
+    },
+  });
+
+  // ═════════════════════════ 2) GDACS alerts ═════════════════════════
+  const gdacsState = { points: null, labels: null, recs: new Map(), enabled: false, entry: null };
+
+  function gdacsInfo(key) {
+    const r = gdacsState.recs.get(key); if (!r) return null;
+    const e = r.e;
+    return {
+      kind: `AFET UYARISI · GDACS ${HAZARD_GLYPH[e.eventType] || ''}`.trim(),
+      title: e.title || e.name || e.eventTypeTR,
+      sourceBadge: 'GDACS',
+      reliabilityLabel: REL.LIVE,
+      range: 1.5e6,
+      position: r.pt.position,
+      rows: [
+        ['Tür', esc(e.eventTypeTR || GDACS_TYPES[e.eventType] || e.eventType)],
+        ['Uyarı seviyesi', `<b style="color:${ALERT_COLOR[e.alertLevel] || '#fff'}">${esc(ALERT_TR[e.alertLevel] || e.alertLevel)}</b>`],
+        ['Ülke', esc(e.country || '—')],
+        ['Şiddet', esc(e.severity || '—')],
+        ['Başlangıç (TSİ)', esc(e.timeTR || '—')],
+        ['Bitiş (UTC)', esc(e.toDate ? e.toDate.replace('T', ' ').slice(0, 16) : '—')],
+        ['Durum', e.isCurrent ? 'güncel' : (e.recentVolcano ? 'yakın tarihli volkan aktivitesi' : 'güncel değil')],
+        ['Açıklama', esc((e.description || '').slice(0, 320))],
+        ['Konum', `${e.lat.toFixed(3)}, ${e.lon.toFixed(3)}`],
+        ['Kaynak akışları', esc((e.feeds || []).join(', '))],
+        ['Bağlantı', link(e.url, 'GDACS raporu')],
+      ],
+    };
+  }
+
+  async function refreshGdacs() {
+    const { data, via } = await getData('gdacs', () => buildGdacs({ corsProxy: ctx.STATIC ? (ctx.CORS_PROXY || '') : '' }));
+    const st = gdacsState;
+    st.points.removeAll(); st.labels.removeAll(); st.recs.clear();
+    for (const e of data.events || []) {
+      if (e.lat == null || e.lon == null) continue;
+      const col = ALERT_COLOR[e.alertLevel] || ALERT_COLOR.Green;
+      const strong = e.alertLevel === 'Red' || e.alertLevel === 'Orange';
+      const p = pos(e.lat, e.lon);
+      const pt = st.points.add({
+        position: p, pixelSize: e.alertLevel === 'Red' ? 18 : strong ? 14 : 8,
+        color: css(col, strong ? 0.85 : 0.55), outlineColor: css('#0b1118', 0.9), outlineWidth: 1.5,
+        id: { kind: 'gw-gdacs', key: e.id }, show: st.enabled,
+      });
+      if (strong || e.eventType === 'VO' || e.eventType === 'TC') {
+        st.labels.add({
+          position: p, text: `${HAZARD_GLYPH[e.eventType] || ''} ${e.eventTypeTR || e.eventType}${e.name ? ' ' + e.name : ''}`,
+          font: '11px sans-serif', fillColor: css(col), outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -16),
+          show: st.enabled, id: { kind: 'gw-gdacs', key: e.id },
+          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, strong ? 2.5e7 : 8e6),
+        });
+      }
+      st.recs.set(e.id, { e, pt });
+    }
+    const a = data.byAlert || {};
+    st.entry?.setCount(st.enabled ? st.recs.size : 0);
+    st.entry?.setStatus('ok', `GDACS · ${fmt(st.recs.size)} uyarı · K${a.Red || 0} T${a.Orange || 0} Y${a.Green || 0} · ${sourceHealth(data.sources)} · ${ctx.timeStr(new Date())} (${via})`,
+      { reliabilityLabel: healthReliability(data.sources) });
+    if (ctx.selection?.getSelected?.()?.kind === 'gw-gdacs') ctx.selection.renderInfo();
+  }
+
+  registry.registerLayer({
+    id: 'gw-gdacs',
+    name: 'Küresel Afet Uyarıları',
+    category: 'disaster',
+    icon: '⚠',
+    color: '#ff9a1f',
+    sourceBadge: 'GDACS (JRC/UN)',
+    reliabilityLabel: REL.LIVE,
+    defaultOn: true,
+    mobileDefault: false,
+    refreshMs: 10 * 60_000,
+    init: () => {
+      gdacsState.points = scene.primitives.add(new Cesium.PointPrimitiveCollection());
+      gdacsState.labels = scene.primitives.add(new Cesium.LabelCollection({ scene }));
+      gdacsState.entry = registry.get('gw-gdacs');
+    },
+    enable: async () => {
+      gdacsState.enabled = true; gdacsState.points.show = true; gdacsState.labels.show = true;
+      if (!gdacsState.recs.size) await refreshGdacs(); else gdacsState.entry?.setCount(gdacsState.recs.size);
+    },
+    disable: () => {
+      gdacsState.enabled = false; gdacsState.points.show = false; gdacsState.labels.show = false;
+      gdacsState.entry?.setCount(0);
+    },
+    refresh: () => refreshGdacs(),
+    count: () => (gdacsState.enabled ? gdacsState.recs.size : 0),
+    pick: (kind, key) => (kind === 'gw-gdacs' ? gdacsInfo(key) : null),
+    getPosition: (key) => gdacsState.recs.get(key)?.pt.position || null,
+    highlight: (key) => { const r = gdacsState.recs.get(key); if (r) { r.prev = r.pt.outlineColor; r.pt.outlineColor = Cesium.Color.WHITE; r.pt.outlineWidth = 3; } },
+    unhighlight: (key) => { const r = gdacsState.recs.get(key); if (r) { r.pt.outlineColor = r.prev || css('#0b1118', 0.9); r.pt.outlineWidth = 1.5; } },
+    search: (q) => {
+      if (!gdacsState.enabled || !q) return [];
+      const s = q.toLocaleLowerCase('tr-TR'); const out = [];
+      for (const [id, r] of gdacsState.recs) {
+        const hay = `${r.e.title || ''} ${r.e.country || ''} ${r.e.name || ''} ${r.e.eventTypeTR || ''}`.toLocaleLowerCase('tr-TR');
+        if (hay.includes(s)) { out.push({ label: r.e.title, hint: `⚠ GDACS · ${ALERT_TR[r.e.alertLevel] || ''}`, go: () => ctx.selection?.select('gw-gdacs', id, true) }); if (out.length >= 4) break; }
+      }
+      return out;
+    },
+  });
+
+  // ═════════════════════════ 3) NASA FIRMS hotspots ═════════════════════════
+  const firmsState = { points: null, recs: new Map(), enabled: false, entry: null, stats: null };
+
+  function frpColor(frp, conf) {
+    const c = frp >= 100 ? '#ff1744' : frp >= 30 ? '#ff5722' : frp >= 10 ? '#ff9800' : '#ffd54f';
+    return css(c, Math.max(0.45, Math.min(0.95, (conf ?? 60) / 100 + 0.2)));
+  }
+  const frpSize = (frp) => Math.max(3, Math.min(14, 3 + Math.sqrt(Math.max(0, frp)) * 0.9));
+
+  function firmsInfo(key) {
+    const r = firmsState.recs.get(key); if (!r) return null;
+    const p = r.p;
+    const t = p.acq ? p.acq * 1000 : null;
+    return {
+      kind: 'TERMAL SICAK NOKTA · NASA FIRMS',
+      title: `FRP ${p.frp ?? '—'} MW · ${p.region ? 'Türkiye ve çevresi' : 'Küresel'}`,
+      sourceBadge: 'NASA FIRMS MODIS',
+      reliabilityLabel: REL.DELAYED,
+      range: 2.5e5,
+      position: r.pt.position,
+      rows: [
+        ['FRP (yangın ışınım gücü)', p.frp != null ? `${fmt(p.frp, 1)} MW` : '—'],
+        ['Güvenilirlik (confidence)', p.confidence != null ? `${p.confidence}/100` : '—'],
+        ['Parlaklık', p.brightness != null ? `${fmt(p.brightness, 1)} K` : '—'],
+        ['Gözlem (TSİ)', esc(t ? toTurkeyTime(t) : '—')],
+        ['Gözlem (UTC)', esc(t ? new Date(t).toISOString().replace('T', ' ').slice(0, 16) : '—')],
+        ['Gündüz/Gece', p.daynight === 'D' ? 'Gündüz' : p.daynight === 'N' ? 'Gece' : '—'],
+        ['Konum', `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`],
+        ['Sensör', 'MODIS (Terra/Aqua) · C6.1 NRT'],
+        ['Bağlantı', link(`https://firms.modaps.eosdis.nasa.gov/map/#d:24hrs;l:modis_a,@${p.lon.toFixed(2)},${p.lat.toFixed(2)},9z`, 'FIRMS haritası')],
+      ],
+    };
+  }
+
+  async function firmsDirect() {
+    // Static build: FIRMS sends no CORS header → use the app's public CORS proxy (same as adsb.lol in main.js).
+    const csv = await ctx.fetchText((ctx.CORS_PROXY || '') + FIRMS_URL, { timeoutMs: 40000, retries: 0 });
+    const rows = parseFirmsCsv(csv);
+    const limit = ctx.LOW_POWER ? 600 : 1000;
+    const region = [], global = [];
+    let high = 0, maxFrp = 0, latest = 0;
+    for (const r of rows) {
+      if ((r.confidence ?? 0) >= 80) high++;
+      if (r.frp > maxFrp) maxFrp = r.frp;
+      if (r.t && r.t > latest) latest = r.t;
+      r.region = inBBox(r.lat, r.lon, TR_REGION_BBOX);
+      if (r.region) region.push(r); else if ((r.confidence ?? 0) >= 30) global.push(r);
+    }
+    global.sort((a, b) => b.frp * (0.5 + (b.confidence ?? 50) / 200) - a.frp * (0.5 + (a.confidence ?? 50) / 200));
+    const kept = [...region, ...global.slice(0, Math.max(0, limit - region.length))];
+    return {
+      stats: { totalGlobal: rows.length, returned: kept.length, region: region.length, highConfidence: high, maxFrp, latestAcquisitionTR: latest ? toTurkeyTime(latest) : null },
+      points: kept.map((r) => [r.lat, r.lon, r.frp, r.confidence, r.brightness, r.t ? Math.round(r.t / 1000) : null, r.daynight, r.region ? 1 : 0]),
+    };
+  }
+
+  async function refreshFirms() {
+    const { data, via } = await getData('firms', firmsDirect, ctx.LOW_POWER ? '&lite=1' : '');
+    const st = firmsState;
+    st.points.removeAll(); st.recs.clear();
+    (data.points || []).forEach((row, i) => {
+      const [lat, lon, frp, conf, brightness, acq, daynight, region] = row;
+      const pt = st.points.add({
+        position: pos(lat, lon), pixelSize: frpSize(frp) + (region ? 1.5 : 0), color: frpColor(frp, conf),
+        outlineColor: region ? css('#ffffff', 0.9) : css('#3a0d00', 0.6), outlineWidth: region ? 1.5 : 0.5,
+        id: { kind: 'gw-firms', key: i }, show: st.enabled,
+      });
+      st.recs.set(i, { p: { lat, lon, frp, confidence: conf, brightness, acq, daynight, region: !!region }, pt });
+    });
+    st.stats = data.stats || {};
+    st.entry?.setCount(st.enabled ? st.recs.size : 0);
+    st.entry?.setStatus('ok', `FIRMS · ${fmt(st.recs.size)} / ${fmt(st.stats.totalGlobal ?? 0)} sıcak nokta · bölge ${fmt(st.stats.region ?? 0)} · son gözlem ${st.stats.latestAcquisitionTR || '—'} · ${ctx.timeStr(new Date())} (${via})`,
+      { reliabilityLabel: REL.DELAYED });
+    if (ctx.selection?.getSelected?.()?.kind === 'gw-firms') ctx.selection.renderInfo();
+  }
+
+  registry.registerLayer({
+    id: 'gw-firms',
+    name: 'Orman Yangını & Termal Noktalar (24s)',
+    category: 'disaster',
+    icon: '🔥',
+    color: '#ff5722',
+    sourceBadge: 'NASA FIRMS · MODIS',
+    reliabilityLabel: REL.DELAYED,
+    defaultOn: false,
+    mobileDefault: false,
+    refreshMs: 30 * 60_000,
+    init: () => {
+      firmsState.points = scene.primitives.add(new Cesium.PointPrimitiveCollection());
+      firmsState.entry = registry.get('gw-firms');
+    },
+    enable: async () => {
+      firmsState.enabled = true; firmsState.points.show = true;
+      if (!firmsState.recs.size) await refreshFirms(); else firmsState.entry?.setCount(firmsState.recs.size);
+    },
+    disable: () => {
+      firmsState.enabled = false; firmsState.points.show = false;
+      firmsState.entry?.setCount(0);
+    },
+    refresh: () => refreshFirms(),
+    count: () => (firmsState.enabled ? firmsState.recs.size : 0),
+    pick: (kind, key) => (kind === 'gw-firms' ? firmsInfo(key) : null),
+    getPosition: (key) => firmsState.recs.get(Number(key))?.pt.position || firmsState.recs.get(key)?.pt.position || null,
+    highlight: (key) => { const r = firmsState.recs.get(key); if (r) { r.prev = r.pt.outlineColor; r.pt.outlineColor = Cesium.Color.WHITE; r.pt.outlineWidth = 3; } },
+    unhighlight: (key) => { const r = firmsState.recs.get(key); if (r) { r.pt.outlineColor = r.prev || css('#3a0d00', 0.6); r.pt.outlineWidth = 0.5; } },
+  });
 }
