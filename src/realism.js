@@ -165,7 +165,7 @@ export function createRealism(ctx, tokens) {
   const ON_BELOW = 350e3, OFF_ABOVE = 450e3;
   function updateTiles() {
     const h = viewer.camera.positionCartographic.height;
-    const allowed = state.tiles3d && hasTiles;
+    const allowed = state.tiles3d && hasTiles && scene.mode === Cesium.SceneMode.SCENE3D;
     if (allowed && h < OFF_ABOVE * 2) ensureTileset();
     let active = state.tilesActive;
     if (!allowed || !tileset) active = false;
@@ -191,7 +191,7 @@ export function createRealism(ctx, tokens) {
   function flyTo({ lat, lon, alt, rect, duration }) {
     const opts = { duration: duration ?? 2.6, easingFunction: Cesium.EasingFunction.QUADRATIC_IN_OUT, maximumHeight: 6e6 };
     if (rect) return viewer.camera.flyTo({ ...opts, destination: rect });
-    const city = hasTiles && state.tiles3d && alt <= 3e5;
+    const city = hasTiles && state.tiles3d && scene.mode === Cesium.SceneMode.SCENE3D && alt <= 3e5;
     if (city) {
       // oblique view: stand ~1.6 km south of the target at 1.2 km, looking north and down
       const h = Math.max(900, Math.min(alt, 2500));

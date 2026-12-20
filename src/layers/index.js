@@ -1,0 +1,25 @@
+// Auto-registration hook for the 5 specialist OSINT domains.
+// Each specialist adds/registers layers inside their own src/layers/<domain>/ folder without editing main.js or index.html.
+import { register as registerAeroSat } from './aerosat/index.js';
+import { register as registerMaritime } from './maritime/index.js';
+import { register as registerGeoWatch } from './geowatch/index.js';
+import { register as registerVision } from './vision/index.js';
+import { register as registerCyberOps } from './cyberops/index.js';
+
+const SPECIALISTS = [
+  ['aerosat', registerAeroSat],
+  ['maritime', registerMaritime],
+  ['geowatch', registerGeoWatch],
+  ['vision', registerVision],
+  ['cyberops', registerCyberOps],
+];
+
+export function registerSpecialistLayers(ctx, registry) {
+  for (const [name, fn] of SPECIALISTS) {
+    try {
+      if (typeof fn === 'function') fn(ctx, registry);
+    } catch (err) {
+      console.error(`[layers:${name}] registration failed`, err);
+    }
+  }
+}

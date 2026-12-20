@@ -118,3 +118,21 @@ html.has-ticker #panel{bottom:30px}
   html.has-ticker #panel{bottom:22px}
   #ticker{padding-bottom:env(safe-area-inset-bottom);height:calc(22px + env(safe-area-inset-bottom))}
 }
+
+/* Phase 0: 3D/2D/2.5D view mode switcher & registry badges */
+.viewmode{margin:0;flex-shrink:0}
+.viewmode button{padding:5px 9px;font-size:11px;letter-spacing:.08em;white-space:nowrap}
+.layer-group[hidden]{display:none}
+.reg-layer-wrap{margin-bottom:2px}
+.layer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layer-meta{display:flex;flex-wrap:wrap;gap:4px;padding:0 0 6px 26px}
+.badge{display:inline-block;font-size:9px;letter-spacing:.08em;padding:1px 5px;border:1px solid var(--line);color:var(--dim);text-transform:uppercase}
+.badge.b-src{border-color:rgba(207,233,242,.2);color:var(--dim)}
+.badge.b-live{border-color:rgba(93,255,155,.45);color:var(--green);background:rgba(93,255,155,.08)}
+.badge.b-delayed{border-color:rgba(255,179,64,.45);color:var(--amber);background:rgba(255,179,64,.08)}
+.badge.b-stale{border-color:rgba(255,77,94,.45);color:var(--red);background:rgba(255,77,94,.08)}
+.badge.b-open{border-color:rgba(0,229,255,.35);color:var(--cyan);background:rgba(0,229,255,.07)}
+.badge.b-sim{border-color:rgba(195,139,255,.45);color:#c38bff;background:rgba(195,139,255,.08)}
+@media (max-width:760px){
+  .viewmode button{padding:4px 6px;font-size:10px}
+}
