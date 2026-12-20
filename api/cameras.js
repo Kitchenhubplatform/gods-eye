@@ -194,8 +194,279 @@ async function fetchAustinCameras(limit = 200) {
   return { cameras: AUSTIN_FALLBACK_SEED, live: false, cached: false };
 }
 
+
+// ───────────────────────── Nearby mode: ?lat=&lon=&radius=<km> ─────────────────────────
+// Returns verified live cameras sorted by distance from (lat, lon), official İBB traffic-camera
+// locations (İstanbul) and real OpenStreetMap man_made=surveillance nodes around (lat, lon).
+// No simulated data: OSM nodes are mapped camera positions (no video), İBB entries are official
+// camera locations whose video host is probed server-side before being labelled live.
+
+const IBB_CAMERA_API = 'https://tkmservices.ibb.gov.tr/web/api/IntensityMap/v1/Camera';
+const IBB_BBOX = { minLat: 40.75, maxLat: 41.65, minLon: 27.9, maxLon: 29.95 };
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+const NEARBY_TTL_MS = 10 * 60 * 1000;
+const ibbCache = { data: null, fetchedAt: 0 };
+const osmCache = new Map();
+const ibbHostProbe = { ok: null, checkedAt: 0, detail: '' };
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371.0088;
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function inBbox(lat, lon, b) {
+  return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
+}
+
+async function fetchIbbCameras() {
+  const now = Date.now();
+  if (ibbCache.data && now - ibbCache.fetchedAt < NEARBY_TTL_MS) return { cameras: ibbCache.data, ok: true, cached: true };
+  try {
+    const r = await fetchWithTimeout(IBB_CAMERA_API, 9000, { headers: { referer: 'https://uym.ibb.gov.tr/yharita6/' } });
+    if (!r.ok) throw new Error(`İBB HTTP ${r.status}`);
+    const rows = await r.json();
+    const out = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const lon = Number(row.XCoord);
+      const lat = Number(row.YCoord);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !lat || !lon) continue;
+      out.push({
+        id: `ibb-${row.ID}`,
+        name: String(row.Name || `İBB Kamera ${row.ID}`).trim(),
+        city: 'İstanbul',
+        country: 'Türkiye',
+        lat,
+        lon,
+        stream: row.VideoURL_SSL || row.VideoURL || '',
+        image: Array.isArray(row.Images) && row.Images[0] ? row.Images[0] : '',
+        kind: 'ibb',
+        badge: 'IBB',
+        source: 'İBB Ulaşım Yönetim Merkezi · Trafik Kameraları',
+        sourceUrl: 'https://uym.ibb.gov.tr/yharita6/',
+      });
+    }
+    if (out.length) {
+      ibbCache.data = out;
+      ibbCache.fetchedAt = now;
+      return { cameras: out, ok: true, cached: false };
+    }
+    throw new Error('İBB empty list');
+  } catch (err) {
+    if (ibbCache.data) return { cameras: ibbCache.data, ok: true, cached: true, stale: true };
+    return { cameras: [], ok: false, error: err?.message || 'İBB fetch error' };
+  }
+}
+
+// Probe whether the İBB HLS video host answers (short timeout, cached 10 min).
+async function probeIbbVideoHost() {
+  const now = Date.now();
+  if (ibbHostProbe.ok !== null && now - ibbHostProbe.checkedAt < NEARBY_TTL_MS) return ibbHostProbe;
+  try {
+    const r = await fetchWithTimeout('https://hls.ibb.gov.tr/tkm4/hls/3.stream/playlist.m3u8', 4000);
+    const txt = r.ok ? await r.text() : '';
+    ibbHostProbe.ok = r.ok && txt.includes('#EXTM3U');
+    ibbHostProbe.detail = `HTTP ${r.status}`;
+  } catch (err) {
+    ibbHostProbe.ok = false;
+    ibbHostProbe.detail = err?.cause?.code || err?.message || 'unreachable';
+  }
+  ibbHostProbe.checkedAt = now;
+  return ibbHostProbe;
+}
+
+function osmLabel(tags = {}) {
+  const typeMap = { camera: 'Kamera', ALPR: 'Plaka okuma kamerası', guard: 'Güvenlik noktası' };
+  const zoneMap = {
+    traffic: 'trafik', town: 'şehir', parking: 'otopark', street: 'cadde', building: 'bina', shop: 'iş yeri',
+    bank: 'banka', public_transport: 'toplu taşıma', pedestrian: 'yaya alanı', bridge: 'köprü', tunnel: 'tünel',
+  };
+  const base = tags.name || typeMap[tags['surveillance:type']] || 'Gözetleme kamerası';
+  const zone = zoneMap[tags['surveillance:zone']] || tags['surveillance:zone'] || '';
+  return zone ? `${base} · ${zone}` : base;
+}
+
+async function fetchOsmSurveillance(lat, lon, radiusKm) {
+  const key = `${lat.toFixed(2)},${lon.toFixed(2)},${Math.round(radiusKm)}`;
+  const now = Date.now();
+  const hit = osmCache.get(key);
+  if (hit && now - hit.fetchedAt < NEARBY_TTL_MS) return { ...hit, cached: true };
+  const rM = Math.round(radiusKm * 1000);
+  const q = `[out:json][timeout:10];(node["man_made"="surveillance"](around:${rM},${lat.toFixed(5)},${lon.toFixed(5)});way["man_made"="surveillance"](around:${rM},${lat.toFixed(5)},${lon.toFixed(5)}););out center tags;`;
+  const body = `data=${encodeURIComponent(q)}`;
+
+  const attempt = async (ep) => {
+    const r = await fetchWithTimeout(ep, 11000, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    const text = await r.text();
+    if (!r.ok || !text.trim().startsWith('{')) throw new Error(`${ep} HTTP ${r.status}`);
+    const j = JSON.parse(text);
+    if (!Array.isArray(j.elements)) throw new Error(`${ep} bad payload`);
+    return { elements: j.elements, endpoint: ep, osmTimestamp: j.osm3s?.timestamp_osm_base || null };
+  };
+
+  let result = null;
+  let lastErr = '';
+  try {
+    result = await Promise.any(OVERPASS_ENDPOINTS.map(attempt));
+  } catch (err) {
+    lastErr = (err?.errors || [err]).map((e) => e?.message || String(e)).join('; ').slice(0, 300);
+  }
+  if (!result) {
+    if (hit) return { ...hit, cached: true, stale: true };
+    return { nodes: [], ok: false, error: lastErr || 'overpass unavailable', cached: false };
+  }
+  const nodes = [];
+  for (const el of result.elements) {
+    const nLat = el.lat ?? el.center?.lat;
+    const nLon = el.lon ?? el.center?.lon;
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) continue;
+    const tags = el.tags || {};
+    nodes.push({
+      id: `osm-${el.type}-${el.id}`,
+      name: osmLabel(tags),
+      lat: nLat,
+      lon: nLon,
+      kind: 'osm',
+      badge: 'OSM',
+      surveillance: tags.surveillance || '',
+      cameraType: tags['camera:type'] || '',
+      operator: tags.operator || '',
+      source: 'OpenStreetMap · man_made=surveillance',
+      sourceUrl: `https://www.openstreetmap.org/${el.type}/${el.id}`,
+    });
+  }
+  const entry = { nodes, ok: true, fetchedAt: now, endpoint: result.endpoint, osmTimestamp: result.osmTimestamp };
+  osmCache.set(key, entry);
+  if (osmCache.size > 200) osmCache.delete(osmCache.keys().next().value);
+  return { ...entry, cached: false };
+}
+
+async function loadCaltransSnapshots(req) {
+  // Bundled public dataset (Caltrans CWWP2 snapshots) served as a static asset.
+  try {
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    const proto = req.headers['x-forwarded-proto'] || 'https';
+    if (!host) return [];
+    const r = await fetchWithTimeout(`${proto}://${host}/data/cctv.json`, 8000);
+    if (!r.ok) return [];
+    const rows = await r.json();
+    const out = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (row[4] !== 'Caltrans' || typeof row[3] !== 'string' || !row[3].startsWith('https://cwwp2.dot.ca.gov/')) continue;
+      out.push({
+        id: `caljpg-${out.length}`,
+        name: row[2] || 'Caltrans kamera',
+        city: 'Kaliforniya',
+        country: 'ABD',
+        lat: Number(row[0]),
+        lon: Number(row[1]),
+        image: row[3],
+        kind: 'snapshot',
+        source: 'Caltrans CWWP2',
+        sourceUrl: 'https://cwwp2.dot.ca.gov/',
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function handleNearby(req, res, params, lat, lon) {
+  const radius = Math.min(100, Math.max(1, parseFloat(params.get('radius') || '25') || 25));
+  const limit = Math.min(1500, Math.max(10, parseInt(params.get('limit') || '600', 10) || 600));
+  const wantOsm = params.get('osm') !== '0';
+  const istanbulArea = inBbox(lat, lon, IBB_BBOX) || haversineKm(lat, lon, 41.01, 28.98) < radius + 60;
+
+  // Base verified live cameras (same set as the default response, Austin up to 500).
+  const austin = await fetchAustinCameras(500);
+  let live = [...ALLEYSONME_VERIFIED_HLS, ...CALTRANS_VERIFIED_HLS, ...austin.cameras];
+
+  const nearCal = live.some((c) => c.id.startsWith('cal-') && haversineKm(lat, lon, c.lat, c.lon) < radius + 400)
+    || (lat > 32 && lat < 42.2 && lon > -124.6 && lon < -114);
+  if (nearCal) {
+    const snaps = await loadCaltransSnapshots(req);
+    if (snaps.length) live = live.concat(snaps);
+  }
+
+  const withDist = (c) => ({ ...c, distanceKm: Math.round(haversineKm(lat, lon, c.lat, c.lon) * 100) / 100 });
+  const allLiveSorted = live
+    .filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lon))
+    .map((c) => ({ ...withDist(c), badge: 'LIVE' }))
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+  const liveNearby = allLiveSorted.filter((c) => c.distanceKm <= radius);
+
+  const [ibb, osm, probe] = await Promise.all([
+    istanbulArea ? fetchIbbCameras() : Promise.resolve({ cameras: [], ok: true, skipped: true }),
+    wantOsm ? fetchOsmSurveillance(lat, lon, radius) : Promise.resolve({ nodes: [], ok: true, skipped: true }),
+    istanbulArea ? probeIbbVideoHost() : Promise.resolve({ ok: null, detail: 'skipped' }),
+  ]);
+
+  const ibbNearby = (ibb.cameras || [])
+    .map((c) => ({ ...withDist(c), streamLive: probe.ok === true, badge: probe.ok === true ? 'LIVE' : 'IBB' }))
+    .filter((c) => c.distanceKm <= radius)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+
+  const osmNearby = (osm.nodes || [])
+    .map(withDist)
+    .filter((c) => c.distanceKm <= radius)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+
+  send(
+    res,
+    200,
+    {
+      ok: true,
+      mode: 'nearby',
+      policy: 'public-cameras-only-no-face-or-plate-recognition',
+      updatedAt: new Date().toISOString(),
+      query: { lat, lon, radiusKm: radius },
+      counts: {
+        totalLive: allLiveSorted.length,
+        liveNearby: liveNearby.length,
+        ibbNearby: ibbNearby.length,
+        osmNearby: osmNearby.length,
+        nearbyTotal: liveNearby.length + ibbNearby.length + osmNearby.length,
+      },
+      badges: {
+        LIVE: 'CANLI YAYIN',
+        IBB: 'İBB KAMERA',
+        OSM: 'OSM KAMERA',
+      },
+      sources: {
+        live: { austinLive: austin.live },
+        ibb: istanbulArea
+          ? { ok: ibb.ok, total: (ibb.cameras || []).length, error: ibb.error || null, videoHostReachable: probe.ok, videoHostDetail: probe.detail }
+          : { skipped: true },
+        osm: { ok: osm.ok, error: osm.error || null, endpoint: osm.endpoint || null, osmTimestamp: osm.osmTimestamp || null, cached: !!osm.cached },
+      },
+      cameras: liveNearby.slice(0, limit),
+      nearestLive: allLiveSorted.slice(0, 5),
+      ibbCameras: ibbNearby.slice(0, limit),
+      osmCameras: osmNearby.slice(0, limit),
+    },
+    { 'cache-control': 'public, s-maxage=120, stale-while-revalidate=600' },
+  );
+}
+
 export default async function handler(req, res) {
   const params = query(req);
+  const qLat = parseFloat(params.get('lat'));
+  const qLon = parseFloat(params.get('lon'));
+  if (Number.isFinite(qLat) && Number.isFinite(qLon) && Math.abs(qLat) <= 90 && Math.abs(qLon) <= 180) {
+    return handleNearby(req, res, params, qLat, qLon);
+  }
   const source = (params.get('source') || 'all').toLowerCase();
   const limit = Math.min(500, Math.max(10, parseInt(params.get('limit') || '200', 10) || 200));
   const doHealth = params.get('health') === '1';

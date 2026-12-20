@@ -1,0 +1,49 @@
+/* Konumum · Yakın CCTV + yaklaştırınca otomatik açılan canlı CCTV paneli */
+.nc-top-btn{flex-shrink:0;background:rgba(0,255,170,.08);border:1px solid rgba(0,255,170,.45);color:#00ffaa;font:inherit;font-size:11px;letter-spacing:.06em;padding:5px 9px;cursor:pointer;white-space:nowrap}
+.nc-top-btn:hover,.nc-top-btn.on{background:rgba(0,255,170,.2)}
+.nc-top-btn.busy{opacity:.6;cursor:progress}
+.nc-panel-btn{display:block;width:100%;margin:6px 0 4px;background:rgba(0,255,170,.08);border:1px solid rgba(0,255,170,.45);color:#00ffaa;font:inherit;font-size:11px;letter-spacing:.06em;padding:7px 8px;cursor:pointer;text-align:left}
+.nc-panel-auto{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim,#8aa);margin:2px 0 6px;cursor:pointer}
+#nc-dock{position:fixed;left:312px;bottom:34px;width:350px;max-width:calc(100vw - 24px);z-index:8;background:rgba(4,10,16,.82);border:1px solid rgba(0,255,170,.35);border-left:3px solid #00ffaa;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 40px rgba(0,0,0,.55);color:#cfe9f2;font-size:12px;transition:opacity .2s,transform .2s}
+#nc-dock[hidden]{display:none}
+#nc-dock .nc-head{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid rgba(0,255,170,.18)}
+#nc-dock .nc-title{flex:1;min-width:0;font-size:10px;letter-spacing:.14em;color:#00ffaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nc-dock .nc-hbtn{background:transparent;border:1px solid rgba(207,233,242,.25);color:#cfe9f2;font:inherit;font-size:11px;min-width:28px;height:26px;padding:0 6px;cursor:pointer}
+#nc-dock .nc-hbtn.on{border-color:#ffb740;color:#ffb740}
+#nc-dock .nc-hbtn.auto-on{border-color:#00ffaa;color:#00ffaa}
+#nc-dock .nc-media{position:relative;background:#000;aspect-ratio:16/9;max-height:34vh;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#nc-dock .nc-media video,#nc-dock .nc-media img{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+#nc-dock .nc-media .nc-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;font-size:11px;color:#9fb6c0;background:rgba(0,0,0,.55)}
+#nc-dock .nc-media .nc-msg[hidden]{display:none}
+#nc-dock .nc-meta{padding:6px 8px 4px}
+#nc-dock .nc-name{font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nc-dock .nc-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+#nc-dock .nc-badge{font-size:9px;letter-spacing:.08em;padding:1px 5px;border:1px solid rgba(207,233,242,.25);color:#9fb6c0}
+#nc-dock .nc-badge.live{border-color:rgba(93,255,155,.55);color:#5dff9b;background:rgba(93,255,155,.08)}
+#nc-dock .nc-badge.ibb{border-color:rgba(255,183,64,.55);color:#ffb740;background:rgba(255,183,64,.08)}
+#nc-dock .nc-badge.osm{border-color:rgba(0,229,255,.45);color:#00e5ff;background:rgba(0,229,255,.07)}
+#nc-dock .nc-badge.dist{border-color:rgba(255,255,255,.35);color:#fff}
+#nc-dock .nc-src{font-size:10px;color:#6d8794;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nc-dock .nc-src a{color:#8fc7d8}
+#nc-dock .nc-nav{display:flex;align-items:center;gap:6px;padding:4px 8px 6px}
+#nc-dock .nc-nav button{flex:1;background:rgba(0,229,255,.06);border:1px solid rgba(0,229,255,.3);color:#00e5ff;font:inherit;font-size:11px;padding:6px 4px;cursor:pointer}
+#nc-dock .nc-nav .nc-idx{font-size:10px;color:#9fb6c0;white-space:nowrap}
+#nc-dock .nc-list{max-height:26vh;overflow:auto;border-top:1px solid rgba(0,255,170,.15)}
+#nc-dock .nc-list[hidden]{display:none}
+#nc-dock .nc-li{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;border-bottom:1px solid rgba(207,233,242,.06);color:#cfe9f2;font:inherit;font-size:11px;padding:6px 8px;text-align:left;cursor:pointer}
+#nc-dock .nc-li:hover,#nc-dock .nc-li.on{background:rgba(0,255,170,.08)}
+#nc-dock .nc-li span.n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nc-dock .nc-li span.d{font-size:10px;color:#9fb6c0;white-space:nowrap}
+#nc-dock .nc-note{padding:6px 8px;font-size:10px;color:#9fb6c0;line-height:1.4;border-top:1px solid rgba(0,255,170,.12)}
+#nc-dock .nc-note a{color:#ffb740}
+#nc-dock.collapsed .nc-media,#nc-dock.collapsed .nc-meta,#nc-dock.collapsed .nc-nav,#nc-dock.collapsed .nc-list,#nc-dock.collapsed .nc-note{display:none}
+@media (max-width:760px){
+  .nc-top-btn{font-size:10px;padding:5px 6px}
+  .nc-top-btn .nc-long{display:none}
+  #nc-dock{left:8px;right:8px;width:auto;bottom:calc(70px + env(safe-area-inset-bottom))}
+  #nc-dock .nc-media{max-height:30vh}
+}
+#nc-dock [hidden]{display:none!important}
+#nc-dock .nc-media{min-height:120px}
+#nc-dock.nolive .nc-media{aspect-ratio:auto;min-height:0;height:64px}
+#nc-dock .nc-list .nc-badge{font-size:8px;padding:1px 4px;white-space:nowrap}
