@@ -824,3 +824,43 @@ html.has-ticker #ge-health-bar {
     min-width: 96px !important;
   }
 }
+
+/* OSIRIS-Inspired Live OSINT Recon Toolkit rows & security header pills */
+.tac-recon-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 6px;
+  font-size: 11px;
+}
+.tac-recon-key {
+  min-width: 42px;
+  font-weight: 700;
+  color: #f4c430;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+.tac-recon-vals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.tac-recon-vals code {
+  word-break: break-all;
+  font-size: 10.5px;
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.18);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.tac-prefix-row code.tac-ok {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.1);
+}
+.tac-prefix-row code.tac-miss {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.08);
+}
