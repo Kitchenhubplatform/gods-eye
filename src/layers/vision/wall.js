@@ -1,10 +1,13 @@
-// Vision Sprint 2 · 2×2 / 3×3 Canlı Kamera Duvarı (Kontrol Odası Modu)
+// Vision · 2×2 / 3×3 / 4×4 / OPTICAL (5×4) Canlı Kamera Duvarı — Optical Network Mega-Wall
 // Scoped CSS injected via <style id="vision-wall-styles"> — zero edits to index.html or style.css.
 // Public cameras only — no face recognition, no license plate reading, no person tracking.
 import { VERIFIED_HLS_CAMERAS, VERIFIED_AUSTIN_SEED } from './streams.js';
 
 const STYLE_ID = 'vision-wall-styles';
 const SNAP_REFRESH_MS = 15000;
+const DENSE_SNAP_REFRESH_MS = 20000;
+const MAX_DENSE_HLS_DECODERS = 4; // 4×4 / OPTICAL: cap concurrent hls.js decoders for smooth rendering
+const DENSE_GRIDS = new Set([16, 20]);
 
 const WALL_CSS = `
 #vision-wall-overlay {
@@ -305,6 +308,252 @@ const WALL_CSS = `
   background: rgba(0, 255, 170, 0.22);
   color: #fff;
 }
+/* ── Optical Network Mega-Wall (4×4 / OPTICAL 5×4) ── */
+#vision-wall-overlay { position: fixed; }
+.vw-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.vw-stage .vw-grid { flex: 1; }
+.vw-grid.grid-4x4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+.vw-grid.grid-optical {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+.vw-grid.vw-dense {
+  gap: 2px;
+  padding: 2px;
+  background: #010305;
+  overflow: hidden;
+}
+.vw-dense .vw-tile {
+  border: 1px solid rgba(14, 165, 233, 0.10);
+  border-radius: 0;
+  min-height: 0;
+  background: #020508;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.vw-dense .vw-tile:hover {
+  border-color: rgba(14, 165, 233, 0.95);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.55), 0 0 10px rgba(14, 165, 233, 0.35);
+  z-index: 4;
+}
+.vw-dense .vw-tile-foot { display: none; }
+.vw-dense .vw-tile-top { top: 3px; left: 4px; right: 4px; }
+.vw-dense .vw-badge,
+.vw-dense .vw-slot-num {
+  font-size: 8px;
+  padding: 1px 4px;
+  letter-spacing: 0.08em;
+  border-radius: 2px;
+  background: rgba(2, 6, 12, 0.62);
+}
+.vw-dense .vw-badge { color: #f87171; border-color: rgba(248, 113, 113, 0.35); }
+.vw-dense .vw-badge.snap { color: #38bdf8; border-color: rgba(56, 189, 248, 0.35); }
+.vw-dense .vw-badge.ibb { color: #fbbf24; }
+.vw-dense .vw-badge.err { color: #ff7a90; }
+.vw-corner {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 3px;
+  display: none;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 2;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: #bae6fd;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
+}
+.vw-dense .vw-corner { display: flex; }
+.vw-corner span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60%;
+  background: rgba(2, 6, 12, 0.5);
+  padding: 0 3px;
+}
+.vw-dense .vw-tile-err { font-size: 9px; gap: 4px; padding: 4px; }
+/* display:flex on .vw-tile-err overrode the [hidden] attribute, so healthy tiles showed the error overlay */
+.vw-tile-err[hidden] { display: none !important; }
+.vw-tile-menu {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(2, 8, 16, 0.92);
+  border: 1px solid rgba(14, 165, 233, 0.7);
+  box-shadow: 0 0 14px rgba(14, 165, 233, 0.35);
+}
+.vw-tile-menu[hidden] { display: none !important; }
+.vw-tile-menu button {
+  background: rgba(14, 165, 233, 0.12);
+  color: #e0f2fe;
+  border: 1px solid rgba(14, 165, 233, 0.4);
+  font: inherit;
+  font-size: 10px;
+  padding: 3px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vw-tile-menu button:hover { background: rgba(14, 165, 233, 0.35); color: #fff; }
+
+/* OPTICAL: edge-to-edge, chrome floats over the mosaic */
+#vision-wall-overlay.vw-optical-mode .vw-header,
+#vision-wall-overlay.vw-optical-mode .vw-status-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 8;
+  background: rgba(2, 6, 12, 0.55);
+  border-color: rgba(14, 165, 233, 0.18);
+  transition: opacity 0.2s, transform 0.2s;
+}
+#vision-wall-overlay.vw-optical-mode .vw-header { top: 0; padding: 5px 10px; }
+#vision-wall-overlay.vw-optical-mode .vw-status-bar { display: none; }
+#vision-wall-overlay.vw-optical-mode .vw-stage { padding-bottom: 34px; }
+#vision-wall-overlay.vw-optical-mode.vw-chrome-hidden .vw-header { opacity: 0; transform: translateY(-100%); pointer-events: none; }
+.vw-chrome-toggle {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  z-index: 9;
+  display: none;
+  background: rgba(2, 8, 16, 0.7);
+  color: #7dd3fc;
+  border: 1px solid rgba(14, 165, 233, 0.45);
+  font: inherit;
+  font-size: 10px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+#vision-wall-overlay.vw-optical-mode .vw-chrome-toggle { display: block; }
+
+/* Center HUD */
+.vw-optical-hud {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 7;
+  min-width: min(440px, 80vw);
+  padding: 14px 26px 12px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid rgba(14, 165, 233, 0.35);
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.8), inset 0 0 24px rgba(14, 165, 233, 0.08);
+  pointer-events: auto;
+}
+.vw-optical-hud[hidden] { display: none !important; }
+.vw-optical-hud::before, .vw-optical-hud::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #0ea5e9;
+}
+.vw-optical-hud::before { left: -1px; top: -1px; border-right: none; border-bottom: none; }
+.vw-optical-hud::after { right: -1px; bottom: -1px; border-left: none; border-top: none; }
+.vw-hud-kicker {
+  font-size: 11px;
+  letter-spacing: 0.42em;
+  color: #22d3ee;
+  text-shadow: 0 0 8px rgba(34, 211, 238, 0.7);
+}
+.vw-hud-total {
+  font-size: clamp(30px, 5vw, 52px);
+  font-weight: 300;
+  letter-spacing: 0.08em;
+  color: #f0f9ff;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.vw-hud-stats {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: #7dd3fc;
+  text-transform: uppercase;
+}
+.vw-hud-stats b { display: block; font-size: 14px; letter-spacing: 0.06em; color: #e0f2fe; font-weight: 600; }
+.vw-hud-sub { margin-top: 6px; font-size: 9px; color: #5b8db0; letter-spacing: 0.08em; }
+.vw-hud-min {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  background: transparent;
+  border: none;
+  color: #7dd3fc;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.vw-hud-restore {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 7;
+  display: none;
+  background: rgba(0, 0, 0, 0.6);
+  color: #22d3ee;
+  border: 1px solid rgba(14, 165, 233, 0.45);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.25em;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.vw-hud-restore.show { display: block; }
+
+/* Bottom health waveform */
+.vw-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34px;
+  z-index: 7;
+  display: none;
+  align-items: center;
+  background: linear-gradient(180deg, rgba(1, 3, 5, 0.2), rgba(1, 3, 5, 0.92));
+  border-top: 1px solid rgba(14, 165, 233, 0.18);
+  pointer-events: none;
+}
+.vw-dense-stage .vw-wave { display: flex; }
+#vision-wall-overlay.vw-optical-mode .vw-wave { display: flex; }
+.vw-wave canvas { flex: 1; height: 100%; display: block; min-width: 0; }
+.vw-wave-label {
+  flex-shrink: 0;
+  padding: 0 10px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: #38bdf8;
+  white-space: nowrap;
+}
+@media (max-width: 960px) {
+  .vw-grid.grid-4x4, .vw-grid.grid-optical { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(120px, 1fr); overflow-y: auto; }
+  .vw-optical-hud { min-width: min(360px, 88vw); padding: 10px 16px; }
+}
+@media (max-width: 620px) {
+  .vw-grid.grid-4x4, .vw-grid.grid-optical { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vw-hud-stats { gap: 10px; }
+  .vw-tile-menu { flex-direction: column; }
+}
 @media (max-width: 960px) {
   .vw-grid.grid-3x3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vw-top-btn .vw-long { display: none; }
@@ -331,7 +580,15 @@ export function initCameraWall(ctx, camerasApi) {
 
   const state = {
     open: false,
-    grid: 4, // 4 (2x2) or 9 (3x3)
+    grid: 4, // 4 (2x2), 9 (3x3), 16 (4x4) or 20 (OPTICAL 5x4)
+    meta: null, // aggregate catalogue metadata from /api/cameras (meta.totalCatalog / agencies / countries)
+    hudMinimized: false,
+    chromeHidden: false,
+    tileStats: new Map(), // slotIdx -> { ok, loaded, latencyMs, kind }
+    decoders: new Set(), // slotIdx holding an active HLS decoder
+    waveRaf: 0,
+    waveHistory: [],
+    hudAnim: 0,
     preset: 'mixed', // 'istanbul' | 'global' | 'traffic' | 'mixed'
     slots: [], // array of camera objects (length up to 9)
     pinnedIds: new Set(),
@@ -366,6 +623,7 @@ export function initCameraWall(ctx, camerasApi) {
   }
 
   function cleanupSlot(idx) {
+    state.decoders.delete(idx);
     const hls = state.hlsInstances.get(idx);
     if (hls) {
       try { hls.destroy(); } catch { /* ignore */ }
@@ -379,6 +637,8 @@ export function initCameraWall(ctx, camerasApi) {
   }
 
   function cleanupAllTiles() {
+    state.decoders.clear();
+    state.tileStats.clear();
     for (const idx of [...state.hlsInstances.keys()]) cleanupSlot(idx);
     for (const idx of [...state.snapTimers.keys()]) cleanupSlot(idx);
     if (overlay) {
@@ -403,6 +663,7 @@ export function initCameraWall(ctx, camerasApi) {
           if (Array.isArray(j?.cameras) && j.cameras.length) {
             state.pools.all = j.cameras;
             state.allLoaded = true;
+            if (j.meta && Number.isFinite(j.meta.totalCatalog)) state.meta = j.meta;
             if (j.healthSummary) {
               const hs = j.healthSummary;
               state.lastHealthText = `Sağlık taraması: ${hs.healthy}/${hs.totalChecked} HLS canlı · ${hs.filteredBroken} kırık ayıklandı`;
@@ -445,19 +706,23 @@ export function initCameraWall(ctx, camerasApi) {
     const london = all.filter((c) => c.id.startsWith('tfl-'));
     const finland = all.filter((c) => c.id.startsWith('fi-'));
     const austin = all.filter((c) => c.id.startsWith('austin-'));
+    const nyc = all.filter((c) => c.id.startsWith('nyc-'));
+    const singapore = all.filter((c) => c.id.startsWith('sg-'));
+    const hongkong = all.filter((c) => c.id.startsWith('hk-'));
+    const nzta = all.filter((c) => c.id.startsWith('nz-'));
     const ibb = state.pools.ibb.filter((c) => !state.brokenIds.has(c.id));
 
     if (preset === 'istanbul') {
       return ibb.length ? [...ibb, ...euroHls, ...london] : [...euroHls, ...london, ...calHls];
     }
     if (preset === 'global') {
-      return interleave([euroHls, london, finland, calHls]);
+      return interleave([euroHls, london, finland, calHls, hongkong, singapore, nyc, nzta]);
     }
     if (preset === 'traffic') {
-      return interleave([calHls, austin, london, finland]);
+      return interleave([calHls, austin, london, finland, hongkong, singapore, nyc, nzta]);
     }
     // 'mixed' (Otomatik Canlı): balanced mix of verified HLS + London + Finland + Austin + Istanbul
-    return interleave([euroHls, calHls, london, finland, austin, ibb]);
+    return interleave([euroHls, calHls, london, finland, austin, ibb, hongkong, singapore, nyc, nzta]);
   }
 
   function interleave(lists) {
@@ -476,8 +741,17 @@ export function initCameraWall(ctx, camerasApi) {
     return out;
   }
 
+  const isDense = () => DENSE_GRIDS.has(state.grid);
+  const isHlsCam = (c) => !!c && !!c.stream && (c.kind === 'hls' || c.kind === 'ibb');
+
   function fillSlotsForPreset(preset, preservePinned = false) {
-    const pool = getPresetPool(preset);
+    let pool = getPresetPool(preset);
+    if (isDense()) {
+      // Smart performance: at most MAX_DENSE_HLS_DECODERS live HLS tiles; the rest are refreshing JPEG snapshots.
+      const hls = pool.filter((c) => isHlsCam(c));
+      const snaps = pool.filter((c) => !isHlsCam(c) && c.image);
+      pool = [...hls.slice(0, MAX_DENSE_HLS_DECODERS), ...snaps, ...hls.slice(MAX_DENSE_HLS_DECODERS).filter((c) => c.image)];
+    }
     const next = [];
     const used = new Set();
     if (preservePinned) {
@@ -506,6 +780,18 @@ export function initCameraWall(ctx, camerasApi) {
     if (candidate) return candidate;
     const anyAll = state.pools.all.find((c) => !used.has(c.id) && !state.brokenIds.has(c.id));
     return anyAll || null;
+  }
+
+  function openInPip(cam) {
+    if (!cam) return;
+    if (ctx.extras?.visionPip?.openPip) {
+      // Keep the wall open: PiP windows float above it (z-index 9600 > 9500).
+      ctx.extras.visionPip.openPip(cam);
+    } else if (cam.stream && ctx.extras?.play) {
+      ctx.extras.play(cam.stream, cam.name);
+    } else if (cam.image) {
+      window.open(cam.image, '_blank', 'noopener');
+    }
   }
 
   function flyToCamera(cam) {
@@ -544,7 +830,15 @@ export function initCameraWall(ctx, camerasApi) {
     if (gridEl) {
       gridEl.classList.toggle('grid-2x2', state.grid === 4);
       gridEl.classList.toggle('grid-3x3', state.grid === 9);
+      gridEl.classList.toggle('grid-4x4', state.grid === 16);
+      gridEl.classList.toggle('grid-optical', state.grid === 20);
+      gridEl.classList.toggle('vw-dense', isDense());
     }
+    overlay.classList.toggle('vw-optical-mode', state.grid === 20);
+    overlay.classList.toggle('vw-chrome-hidden', state.grid === 20 && state.chromeHidden);
+    const stage = overlay.querySelector('.vw-stage');
+    if (stage) stage.classList.toggle('vw-dense-stage', isDense());
+    syncOpticalHud();
   }
 
   async function mountTile(tileEl, cam, slotIdx) {
@@ -554,8 +848,12 @@ export function initCameraWall(ctx, camerasApi) {
     const errEl = tileEl.querySelector('.vw-tile-err');
     tileEl.classList.remove('broken');
     if (errEl) errEl.hidden = true;
+    const stat = { ok: false, loaded: false, latencyMs: null, kind: 'none', startedAt: performance.now() };
+    state.tileStats.set(slotIdx, stat);
 
     const markBroken = (reason) => {
+      stat.ok = false;
+      stat.loaded = true;
       tileEl.classList.add('broken');
       state.brokenIds.add(cam.id);
       if (badgeEl) {
@@ -570,7 +868,23 @@ export function initCameraWall(ctx, camerasApi) {
     };
 
     const isHls = !!cam.stream && (cam.kind === 'hls' || cam.kind === 'ibb');
+    // Dense modes: cap concurrent HLS decoders; overflow HLS tiles fall back to their JPEG snapshot when available.
+    if (isHls && isDense() && state.decoders.size >= MAX_DENSE_HLS_DECODERS) {
+      if (cam.image) {
+        mountSnapshotInTile(mediaEl, badgeEl, cam, slotIdx, () => markBroken('Kamera görüntüsü şu an alınamıyor.'));
+      } else {
+        stat.loaded = true;
+        mediaEl.innerHTML = '<div style="color:#5b8db0;font-size:9px;text-align:center;padding:6px">HLS · çözücü sınırı (4)<br>📌 PiP ile canlı izle</div>';
+        if (badgeEl) {
+          badgeEl.className = 'vw-badge snap';
+          badgeEl.textContent = '◌ HLS BEKLEMEDE';
+        }
+      }
+      return;
+    }
     if (isHls) {
+      state.decoders.add(slotIdx);
+      stat.kind = 'hls';
       const video = document.createElement('video');
       video.muted = true;
       video.autoplay = true;
@@ -581,7 +895,7 @@ export function initCameraWall(ctx, camerasApi) {
 
       if (badgeEl) {
         badgeEl.className = cam.kind === 'ibb' ? 'vw-badge ibb' : 'vw-badge';
-        badgeEl.textContent = cam.kind === 'ibb' ? '● İBB HLS' : '● CANLI HLS';
+        badgeEl.textContent = isDense() ? (cam.kind === 'ibb' ? '● REC · İBB' : '● REC · HLS') : (cam.kind === 'ibb' ? '● İBB HLS' : '● CANLI HLS');
       }
 
       const Hls = await ensureHls();
@@ -601,6 +915,11 @@ export function initCameraWall(ctx, camerasApi) {
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           video.play().catch(() => {});
         });
+        video.addEventListener('playing', () => {
+          if (!stat.loaded) stat.latencyMs = Math.round(performance.now() - stat.startedAt);
+          stat.loaded = true;
+          stat.ok = true;
+        }, { once: true });
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (!data?.fatal) return;
           cleanupSlot(slotIdx);
@@ -645,11 +964,22 @@ export function initCameraWall(ctx, camerasApi) {
 
     if (badgeEl) {
       badgeEl.className = cam.kind === 'ibb' ? 'vw-badge ibb' : 'vw-badge snap';
-      badgeEl.textContent = cam.kind === 'ibb' ? '● İBB ANLIK' : '● ANLIK 15sn';
+      badgeEl.textContent = isDense() ? '◉ SNAP' : (cam.kind === 'ibb' ? '● İBB ANLIK' : '● ANLIK 15sn');
     }
 
+    const stat = state.tileStats.get(slotIdx) || { ok: false, loaded: false, latencyMs: null };
+    stat.kind = 'snapshot';
+    state.tileStats.set(slotIdx, stat);
+    let loadStart = performance.now();
+    img.onload = () => {
+      if (!stat.loaded) stat.latencyMs = Math.round(performance.now() - loadStart);
+      stat.loaded = true;
+      stat.ok = true;
+    };
     let errCount = 0;
     img.onerror = () => {
+      stat.loaded = true;
+      stat.ok = false;
       errCount++;
       if (errCount >= 1) {
         cleanupSlot(slotIdx);
@@ -661,8 +991,9 @@ export function initCameraWall(ctx, camerasApi) {
         cleanupSlot(slotIdx);
         return;
       }
+      loadStart = performance.now();
       img.src = bust(cam.image);
-    }, SNAP_REFRESH_MS);
+    }, isDense() ? DENSE_SNAP_REFRESH_MS : SNAP_REFRESH_MS);
     state.snapTimers.set(slotIdx, timer);
   }
 
@@ -708,6 +1039,12 @@ export function initCameraWall(ctx, camerasApi) {
           <span class="vw-slot-num">CAM #${i + 1}</span>
         </div>
         <div class="vw-tile-media"></div>
+        <div class="vw-corner"><span title="${escapeHtml(cam.name)}">${escapeHtml(cam.source || cam.name || '')}</span><span>${escapeHtml(cam.city || cam.country || '')}</span></div>
+        <div class="vw-tile-menu" hidden>
+          <button type="button" data-menu="fly" title="3D kürede odaklan">🎯 Odaklan</button>
+          <button type="button" data-menu="pip" title="Sürüklenebilir PiP penceresinde aç">📌 PiP</button>
+          <button type="button" data-menu="swap" title="Başka kamerayla değiştir">↻ Değiştir</button>
+        </div>
         <div class="vw-tile-err" hidden>
           <div class="vw-err-msg">Akış şu an kapalı.</div>
           <button type="button" class="vw-btn vw-swap-broken">↻ Sonraki Canlıya Geç</button>
@@ -744,10 +1081,18 @@ export function initCameraWall(ctx, camerasApi) {
       tile.querySelector('.vw-swap-broken').onclick = swapSlot;
       tile.querySelector('.vw-act-swap').onclick = swapSlot;
       tile.querySelector('.vw-act-fly').onclick = () => flyToCamera(cam);
-      tile.querySelector('.vw-act-pip').onclick = () => {
-        closeWall();
-        if (ctx.extras?.visionPip?.openPip) ctx.extras.visionPip.openPip(cam);
+      tile.querySelector('.vw-act-pip').onclick = () => openInPip(cam);
+
+      // Click-through: clicking the tile media toggles the quick action strip (🎯 Odaklan / 📌 PiP / ↻ Değiştir)
+      const menu = tile.querySelector('.vw-tile-menu');
+      tile.querySelector('.vw-tile-media').onclick = (e) => {
+        e.stopPropagation();
+        overlay.querySelectorAll('.vw-tile-menu').forEach((m) => { if (m !== menu) m.hidden = true; });
+        menu.hidden = !menu.hidden;
       };
+      menu.querySelector('[data-menu="fly"]').onclick = (e) => { e.stopPropagation(); flyToCamera(state.slots[i] || cam); };
+      menu.querySelector('[data-menu="pip"]').onclick = (e) => { e.stopPropagation(); menu.hidden = true; openInPip(state.slots[i] || cam); };
+      menu.querySelector('[data-menu="swap"]').onclick = (e) => { e.stopPropagation(); swapSlot(); };
       tile.querySelector('.vw-act-pop').onclick = () => {
         if (cam.stream && ctx.extras?.play) {
           ctx.extras.play(cam.stream, cam.name);
@@ -803,6 +1148,153 @@ export function initCameraWall(ctx, camerasApi) {
     }
   }
 
+
+  // ───────────── Optical Network HUD + bottom stream-health waveform ─────────────
+  function catalogFallbackCounts() {
+    const all = [...state.pools.all, ...state.pools.ibb];
+    const ids = new Set();
+    const agencies = new Set();
+    const countries = new Set();
+    for (const c of all) {
+      if (!c || ids.has(c.id)) continue;
+      ids.add(c.id);
+      if (c.source) agencies.add(c.source);
+      if (c.country) countries.add(c.country);
+    }
+    return { total: ids.size, agencies: agencies.size, countries: countries.size, partial: true };
+  }
+
+  function liveTileCount() {
+    let n = 0;
+    for (const st of state.tileStats.values()) if (st.ok) n++;
+    return n;
+  }
+
+  function syncOpticalHud() {
+    if (!overlay) return;
+    const hud = overlay.querySelector('.vw-optical-hud');
+    const restore = overlay.querySelector('.vw-hud-restore');
+    if (!hud) return;
+    const show = isDense();
+    hud.hidden = !show || state.hudMinimized;
+    restore.classList.toggle('show', show && state.hudMinimized);
+    if (!show) return;
+    const m = state.meta;
+    const fb = m ? null : catalogFallbackCounts();
+    const total = m ? m.totalCatalog : fb.total;
+    const agencies = m ? m.agencies : fb.agencies;
+    const countries = m ? m.countries : fb.countries;
+    hud.querySelector('.vw-hud-agencies').textContent = Number.isFinite(agencies) ? String(agencies) : '—';
+    hud.querySelector('.vw-hud-countries').textContent = Number.isFinite(countries) ? String(countries) : '—';
+    hud.querySelector('.vw-hud-live').textContent = `${liveTileCount()} / ${state.grid}`;
+    const sub = hud.querySelector('.vw-hud-sub');
+    if (sub) {
+      sub.textContent = m
+        ? `/api/cameras · ${m.returned ?? state.pools.all.length} kamera bu yanıtta · doğrulanmış açık kaynaklar · yüz/plaka tanıma yok`
+        : 'Yüklenen kamera havuzu (katalog meta verisi yok) · yüz/plaka tanıma yok';
+    }
+    const totalEl = hud.querySelector('.vw-hud-total');
+    const target = Number(total) || 0;
+    const from = Number(String(totalEl.dataset.value || '0')) || 0;
+    if (from === target) {
+      totalEl.textContent = target ? target.toLocaleString('tr-TR') : '—';
+      return;
+    }
+    cancelAnimationFrame(state.hudAnim);
+    const t0 = performance.now();
+    const dur = 900;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      const v = Math.round(from + (target - from) * eased);
+      totalEl.textContent = v.toLocaleString('tr-TR');
+      if (k < 1 && state.open) state.hudAnim = requestAnimationFrame(step);
+      else totalEl.dataset.value = String(target);
+    };
+    state.hudAnim = requestAnimationFrame(step);
+  }
+
+  function drawWaveform(ts) {
+    state.waveRaf = 0;
+    if (!state.open || !overlay) return;
+    const canvas = overlay.querySelector('.vw-wave-canvas');
+    if (canvas && isDense()) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (w > 0 && h > 0) {
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        const g = canvas.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+
+        let ok = 0;
+        let broken = 0;
+        let latSum = 0;
+        let latN = 0;
+        for (const st of state.tileStats.values()) {
+          if (st.ok) ok++;
+          else if (st.loaded) broken++;
+          if (st.ok && Number.isFinite(st.latencyMs)) { latSum += st.latencyMs; latN++; }
+        }
+        const health = state.grid ? ok / state.grid : 0;
+        const avgLat = latN ? Math.round(latSum / latN) : null;
+        // Sample health ~8 times per second for the scrolling history
+        const last = state.waveHistory[state.waveHistory.length - 1];
+        if (!last || ts - last.t > 125) {
+          state.waveHistory.push({ t: ts, v: health });
+          if (state.waveHistory.length > 160) state.waveHistory.shift();
+        }
+
+        const mid = h / 2;
+        const amp = (h / 2 - 3) * (0.25 + 0.75 * health);
+        g.lineWidth = 1.2;
+        g.strokeStyle = broken ? 'rgba(56, 189, 248, 0.95)' : '#22d3ee';
+        g.shadowColor = 'rgba(34, 211, 238, 0.8)';
+        g.shadowBlur = 6;
+        g.beginPath();
+        const phase = ts / 1000;
+        for (let x = 0; x <= w; x += 2) {
+          const idx = state.waveHistory.length - 1 - Math.floor((w - x) / 6);
+          const hv = idx >= 0 ? state.waveHistory[idx].v : health;
+          const env = 0.35 + 0.65 * hv;
+          const y = mid
+            + Math.sin(x * 0.045 + phase * 3.1) * amp * 0.55 * env
+            + Math.sin(x * 0.11 - phase * 4.7) * amp * 0.28 * env
+            + Math.sin(x * 0.23 + phase * 1.9) * amp * 0.12;
+          if (x === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.stroke();
+        g.shadowBlur = 0;
+
+        const left = overlay.querySelector('.vw-wave-left');
+        const right = overlay.querySelector('.vw-wave-right');
+        if (left) left.textContent = `STREAM HEALTH ${Math.round(health * 100)}%`;
+        if (right) right.textContent = `AKTİF ${ok}/${state.grid} · HLS ÇÖZÜCÜ ${state.decoders.size}${isDense() ? '/' + MAX_DENSE_HLS_DECODERS : ''}${avgLat !== null ? ` · ORT. ${avgLat} ms` : ''}${broken ? ` · ${broken} KAPALI` : ''}`;
+        const liveEl = overlay.querySelector('.vw-hud-live');
+        if (liveEl) liveEl.textContent = `${ok} / ${state.grid}`;
+      }
+    }
+    state.waveRaf = requestAnimationFrame(drawWaveform);
+  }
+
+  function startWaveform() {
+    if (state.waveRaf) return;
+    state.waveRaf = requestAnimationFrame(drawWaveform);
+  }
+
+  function stopWaveform() {
+    if (state.waveRaf) cancelAnimationFrame(state.waveRaf);
+    state.waveRaf = 0;
+    if (state.hudAnim) cancelAnimationFrame(state.hudAnim);
+    state.hudAnim = 0;
+    state.waveHistory = [];
+  }
+
   function ensureOverlay() {
     if (overlay) return overlay;
     overlay = document.createElement('div');
@@ -823,6 +1315,8 @@ export function initCameraWall(ctx, camerasApi) {
           <div class="vw-seg" role="group" aria-label="Izgara düzeni">
             <button type="button" class="vw-btn active" data-grid="4">2×2 (4)</button>
             <button type="button" class="vw-btn" data-grid="9">3×3 (9)</button>
+            <button type="button" class="vw-btn" data-grid="16">4×4 (16)</button>
+            <button type="button" class="vw-btn" data-grid="20" title="OPTICAL NETWORK · 5×4 kenardan kenara taktik mozaik">◉ OPTICAL (20)</button>
           </div>
           <div class="vw-seg" role="group" aria-label="Kamera ön ayarları">
             <button type="button" class="vw-btn" data-preset="istanbul">🇹🇷 İstanbul / TR</button>
@@ -839,10 +1333,51 @@ export function initCameraWall(ctx, camerasApi) {
         <span class="vw-status-text">Otomatik kırık akış koruması aktif</span>
         <span class="vw-status-counts"></span>
       </div>
-      <div class="vw-grid grid-2x2"></div>
+      <div class="vw-stage">
+        <div class="vw-grid grid-2x2"></div>
+        <div class="vw-optical-hud" hidden aria-live="polite">
+          <button type="button" class="vw-hud-min" title="HUD'u küçült (orta karoları görmek için)">—</button>
+          <div class="vw-hud-kicker">OPTICAL NETWORK</div>
+          <div class="vw-hud-total">—</div>
+          <div class="vw-hud-stats">
+            <span>KURUM<b class="vw-hud-agencies">—</b></span>
+            <span>ÜLKE<b class="vw-hud-countries">—</b></span>
+            <span>CANLI KARO<b class="vw-hud-live">—</b></span>
+          </div>
+          <div class="vw-hud-sub">/api/cameras · doğrulanmış açık trafik &amp; şehir kameraları · yüz/plaka tanıma yok</div>
+        </div>
+        <button type="button" class="vw-hud-restore" title="OPTICAL NETWORK HUD'unu göster">◉ OPTICAL NETWORK</button>
+        <div class="vw-wave" aria-hidden="true">
+          <span class="vw-wave-label vw-wave-left">STREAM HEALTH</span>
+          <canvas class="vw-wave-canvas"></canvas>
+          <span class="vw-wave-label vw-wave-right"></span>
+        </div>
+        <button type="button" class="vw-chrome-toggle" title="Üst araç çubuğunu gizle/göster">⌃ Araçlar</button>
+      </div>
     `;
 
     overlay.querySelector('.close-btn').onclick = closeWall;
+    overlay.querySelector('.vw-hud-min').onclick = (e) => {
+      e.stopPropagation();
+      state.hudMinimized = true;
+      syncOpticalHud();
+    };
+    overlay.querySelector('.vw-hud-restore').onclick = (e) => {
+      e.stopPropagation();
+      state.hudMinimized = false;
+      syncOpticalHud();
+    };
+    overlay.querySelector('.vw-chrome-toggle').onclick = (e) => {
+      e.stopPropagation();
+      state.chromeHidden = !state.chromeHidden;
+      overlay.classList.toggle('vw-chrome-hidden', state.chromeHidden);
+      e.currentTarget.textContent = state.chromeHidden ? '⌄ Araçlar' : '⌃ Araçlar';
+    };
+    overlay.addEventListener('click', (e) => {
+      if (!e.target.closest('.vw-tile-media') && !e.target.closest('.vw-tile-menu')) {
+        overlay.querySelectorAll('.vw-tile-menu').forEach((m) => { m.hidden = true; });
+      }
+    });
     const dirBtn = overlay.querySelector('.vw-open-dir');
     if (dirBtn) {
       dirBtn.onclick = () => {
@@ -903,12 +1438,14 @@ export function initCameraWall(ctx, camerasApi) {
       fillSlotsForPreset(state.preset, true);
     }
     renderGrid();
+    startWaveform();
   }
 
   function closeWall() {
     if (!state.open) return;
     state.open = false;
     cleanupAllTiles();
+    stopWaveform();
     if (overlay) overlay.hidden = true;
   }
 
