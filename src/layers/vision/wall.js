@@ -600,7 +600,8 @@ export function initCameraWall(ctx, camerasApi) {
     ibbLoaded: false,
     allLoaded: false,
     hlsInstances: new Map(), // slotIdx -> Hls instance
-    snapTimers: new Map(), // slotIdx -> interval id
+    snapTimers: new Map(),
+    hlsTimers: new Map(), // slotIdx -> interval id
     healthBusy: false,
     lastHealthText: 'Otomatik kırık akış koruması aktif',
   };
@@ -867,7 +868,7 @@ export function initCameraWall(ctx, camerasApi) {
       }
     };
 
-    const ibbPreferSnap = cam.kind === 'ibb' && (cam.preferSnapshot === true || cam.streamLive === false) && Boolean(cam.image);
+    const ibbPreferSnap = cam.kind === 'ibb' && cam.preferSnapshot === true && Boolean(cam.image);
     const isHls = !!cam.stream && (cam.kind === 'hls' || (cam.kind === 'ibb' && !ibbPreferSnap));
     // Dense modes: cap concurrent HLS decoders; overflow HLS tiles fall back to their JPEG snapshot when available.
     if (isHls && isDense() && state.decoders.size >= MAX_DENSE_HLS_DECODERS) {
@@ -913,25 +914,34 @@ export function initCameraWall(ctx, camerasApi) {
           fragLoadingTimeOut: 8000,
         });
         state.hlsInstances.set(slotIdx, hls);
+        const onHlsFail = (reason) => {
+          cleanupSlot(slotIdx);
+          if (cam.kind === 'ibb' && cam.image) {
+            mountSnapshotInTile(mediaEl, badgeEl, cam, slotIdx, () => {
+              markBroken('İBB canlı HLS akışı yalnızca Türkiye IP üzerinden çalışır.');
+            });
+            return;
+          }
+          markBroken(reason);
+        };
+        const startTimeoutMs = cam.kind === 'ibb' ? 4500 : 7500;
+        const hlsTimer = setTimeout(() => {
+          if (!stat.ok && state.open) onHlsFail('HLS bağlantı zaman aşımı.');
+        }, startTimeoutMs);
+        state.hlsTimers.set(slotIdx, hlsTimer);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           video.play().catch(() => {});
         });
         video.addEventListener('playing', () => {
+          clearTimeout(hlsTimer);
+          state.hlsTimers.delete(slotIdx);
           if (!stat.loaded) stat.latencyMs = Math.round(performance.now() - stat.startedAt);
           stat.loaded = true;
           stat.ok = true;
         }, { once: true });
         hls.on(Hls.Events.ERROR, (_, data) => {
           if (!data?.fatal) return;
-          cleanupSlot(slotIdx);
-          // For İBB cameras, if HLS is geo-blocked or fails, try snapshot fallback before marking broken
-          if (cam.kind === 'ibb' && cam.image) {
-            mountSnapshotInTile(mediaEl, badgeEl, cam, slotIdx, () => {
-              markBroken('İBB akışı yalnızca TR IP üzerinden veya geçici olarak kapalı.');
-            });
-            return;
-          }
-          markBroken(`HLS hata (${data.details || data.type || 'erişim yok'})`);
+          onHlsFail(`HLS hata (${data.details || data.type || 'erişim yok'})`);
         });
         hls.loadSource(cam.stream);
         hls.attachMedia(video);
@@ -972,13 +982,38 @@ export function initCameraWall(ctx, camerasApi) {
     stat.kind = 'snapshot';
     state.tileStats.set(slotIdx, stat);
     let loadStart = performance.now();
+    let imgSettled = false;
+    const imgTimeout = setTimeout(() => {
+      if (!imgSettled && state.open) {
+        imgSettled = true;
+        stat.loaded = true;
+        stat.ok = false;
+        cleanupSlot(slotIdx);
+        onFail();
+      }
+    }, 9000);
+    state.hlsTimers.set(slotIdx, imgTimeout);
     img.onload = () => {
+      clearTimeout(imgTimeout);
+      state.hlsTimers.delete(slotIdx);
+      imgSettled = true;
+      const isIbbPlaceholder = cam.kind === 'ibb' && img.naturalWidth === 340 && img.naturalHeight === 213;
+      if (img.naturalWidth < 60 || img.naturalHeight < 40 || isIbbPlaceholder) {
+        stat.loaded = true;
+        stat.ok = false;
+        cleanupSlot(slotIdx);
+        onFail();
+        return;
+      }
       if (!stat.loaded) stat.latencyMs = Math.round(performance.now() - loadStart);
       stat.loaded = true;
       stat.ok = true;
     };
     let errCount = 0;
     img.onerror = () => {
+      clearTimeout(imgTimeout);
+      state.hlsTimers.delete(slotIdx);
+      imgSettled = true;
       stat.loaded = true;
       stat.ok = false;
       errCount++;

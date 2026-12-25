@@ -386,8 +386,22 @@ export function initCameraPip(ctx, camerasApi) {
     const showSrc = (srcUrl) => {
       const target = frontA ? inst.imgA : inst.imgB;
       const other = frontA ? inst.imgB : inst.imgA;
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled && !inst.destroyed && !firstLoaded) {
+          settled = true;
+          onFail();
+        }
+      }, 9000);
       target.onload = () => {
-        if (inst.destroyed) return;
+        clearTimeout(timer);
+        if (settled || inst.destroyed) return;
+        settled = true;
+        const isIbbPh = Boolean(opts.ibbPlaceholder) && target.naturalWidth === 340 && target.naturalHeight === 213;
+        if (target.naturalWidth < 60 || target.naturalHeight < 40 || isIbbPh) {
+          if (!firstLoaded) onFail();
+          return;
+        }
         target.style.opacity = '1';
         other.style.opacity = '0';
         frontA = !frontA;
@@ -397,7 +411,9 @@ export function initCameraPip(ctx, camerasApi) {
         }
       };
       target.onerror = () => {
-        if (inst.destroyed) return;
+        clearTimeout(timer);
+        if (settled || inst.destroyed) return;
+        settled = true;
         if (!firstLoaded) onFail();
       };
       target.src = srcUrl;
@@ -438,7 +454,7 @@ export function initCameraPip(ctx, camerasApi) {
   function startPlayback(inst) {
     const cam = inst.cam;
     const isIbb = cam.kind === 'ibb' || String(cam.id || '').startsWith('ibb-');
-    const ibbPreferSnap = isIbb && (cam.preferSnapshot === true || cam.streamLive === false) && Boolean(cam.image);
+    const ibbPreferSnap = isIbb && cam.preferSnapshot === true && Boolean(cam.image);
     const hasHls = Boolean(cam.stream && (cam.kind === 'hls' || (isIbb && !ibbPreferSnap)));
     const hasImg = Boolean(cam.image);
 

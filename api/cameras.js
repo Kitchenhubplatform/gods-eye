@@ -20,6 +20,91 @@ const NZTA_CAMERAS_API = 'https://www.trafficnz.info/service/traffic/rest/4/came
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const HEALTH_TTL_MS = 3 * 60 * 1000;
 
+const IBB_PLACEHOLDER_BYTES = 7933;
+const PROXY_ALLOWED_HOSTS = new Set([
+  'webcams.nyctmc.org',
+  'tkmservices.ibb.gov.tr',
+  's3-eu-west-1.amazonaws.com',
+  'weathercam.digitraffic.fi',
+  'images.data.gov.sg',
+  'tdcctv.data.one.gov.hk',
+  'www.trafficnz.info',
+  'cctv.austinmobility.io',
+  'cwwp2.dot.ca.gov',
+]);
+
+function isAllowedProxyUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    if (!PROXY_ALLOWED_HOSTS.has(u.hostname)) return false;
+    if (u.hostname === 's3-eu-west-1.amazonaws.com' && !u.pathname.startsWith('/jamcams.tfl.gov.uk/')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function toProxyUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  return `/api/cameras?proxy=${encodeURIComponent(url)}`;
+}
+
+async function handleImageProxy(res, rawUrl) {
+  if (!isAllowedProxyUrl(rawUrl)) {
+    return send(res, 403, { ok: false, error: 'proxy host not allowed' });
+  }
+  try {
+    const u = new URL(rawUrl);
+    const headers = {
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      accept: 'image/avif,image/webp,image/apng,image/jpeg,image/*,*/*;q=0.8',
+    };
+    if (u.hostname === 'tkmservices.ibb.gov.tr') {
+      headers.referer = 'https://uym.ibb.gov.tr/yharita6/';
+    }
+    const r = await fetchWithTimeout(rawUrl, 8500, { headers });
+    if (!r.ok) {
+      res.statusCode = 502;
+      res.setHeader('access-control-allow-origin', '*');
+      res.setHeader('cache-control', 'no-store');
+      res.end();
+      return;
+    }
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (!ct.startsWith('image/')) {
+      res.statusCode = 502;
+      res.setHeader('access-control-allow-origin', '*');
+      res.setHeader('cache-control', 'no-store');
+      res.end();
+      return;
+    }
+    const ab = await r.arrayBuffer();
+    const buf = Buffer.from(ab);
+    // Reject tiny broken frames and İBB's 7933-byte black "camera offline" PNG placeholder
+    if (buf.length < 1200 || (u.hostname === 'tkmservices.ibb.gov.tr' && (buf.length === IBB_PLACEHOLDER_BYTES || ct.includes('png')))) {
+      res.statusCode = 404;
+      res.setHeader('access-control-allow-origin', '*');
+      res.setHeader('cache-control', 'public, max-age=30, s-maxage=30');
+      res.end();
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader('content-type', ct.split(';')[0]);
+    res.setHeader('content-length', String(buf.length));
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('cache-control', 'public, max-age=10, s-maxage=10, stale-while-revalidate=20');
+    res.end(buf);
+  } catch {
+    res.statusCode = 504;
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('cache-control', 'no-store');
+    res.end();
+  }
+}
+
+
 // Deeply verified open .m3u8 European city cameras (manifest 200 + variant 200 + live + segment 200 + CORS *).
 const ALLEYSONME_VERIFIED_HLS = [
   {
@@ -392,7 +477,8 @@ async function fetchNycDotCameras(limit = 80) {
         country: 'ABD',
         lat,
         lon,
-        image: img,
+        image: toProxyUrl(img),
+        directImage: img,
         kind: 'snapshot',
         source: 'NYC DOT Traffic',
         sourceUrl: 'https://webcams.nyctmc.org/',
@@ -796,16 +882,20 @@ async function handleNearby(req, res, params, lat, lon) {
   const finlandArea = lat > 59.5 && lat < 70.5 && lon > 19.5 && lon < 32.0;
   const nycArea = haversineKm(lat, lon, 40.7580, -73.9855) < radius + 80;
   const singaporeArea = haversineKm(lat, lon, 1.3521, 103.8198) < radius + 60;
+  const hongkongArea = haversineKm(lat, lon, 22.3193, 114.1694) < radius + 80;
+  const nztaArea = lat < -33.5 && lat > -47.5 && lon > 165.5 && lon < 179.5;
 
-  const [austin, london, finland, nyc, singapore] = await Promise.all([
+  const [austin, london, finland, nyc, singapore, hongkong, nzta] = await Promise.all([
     austinArea ? fetchAustinCameras(500) : Promise.resolve({ cameras: [], live: false }),
     londonArea ? fetchLondonJamCams(300) : Promise.resolve({ cameras: [], live: false }),
     finlandArea ? fetchFinlandWeatherCams(200) : Promise.resolve({ cameras: [], live: false }),
     nycArea ? fetchNycDotCameras(250) : Promise.resolve({ cameras: [], live: false }),
     singaporeArea ? fetchSingaporeLtaCameras(100) : Promise.resolve({ cameras: [], live: false }),
+    hongkongArea ? fetchHongKongTdCameras(250) : Promise.resolve({ cameras: [], live: false }),
+    nztaArea ? fetchNztaCameras(250) : Promise.resolve({ cameras: [], live: false }),
   ]);
 
-  let live = [...ALLEYSONME_VERIFIED_HLS, ...CALTRANS_VERIFIED_HLS, ...austin.cameras, ...london.cameras, ...finland.cameras, ...nyc.cameras, ...singapore.cameras];
+  let live = [...ALLEYSONME_VERIFIED_HLS, ...CALTRANS_VERIFIED_HLS, ...austin.cameras, ...london.cameras, ...finland.cameras, ...nyc.cameras, ...singapore.cameras, ...hongkong.cameras, ...nzta.cameras];
 
   const nearCal = live.some((c) => c.id.startsWith('cal-') && haversineKm(lat, lon, c.lat, c.lon) < radius + 400)
     || (lat > 32 && lat < 42.2 && lon > -124.6 && lon < -114);
@@ -828,7 +918,15 @@ async function handleNearby(req, res, params, lat, lon) {
   ]);
 
   const ibbNearby = (ibb.cameras || [])
-    .map((c) => ({ ...withDist(c), streamLive: probe.ok === true, badge: probe.ok === true ? 'LIVE' : 'IBB' }))
+    .map((c) => ({
+      ...withDist(c),
+      image: c.image ? toProxyUrl(c.image) : '',
+      directImage: c.image || '',
+      streamLive: probe.ok === true,
+      preferSnapshot: false,
+      hlsClientDirect: true,
+      badge: probe.ok === true ? 'LIVE' : 'IBB',
+    }))
     .filter((c) => c.distanceKm <= radius)
     .sort((a, b) => a.distanceKm - b.distanceKm);
 
@@ -876,6 +974,10 @@ async function handleNearby(req, res, params, lat, lon) {
 
 export default async function handler(req, res) {
   const params = query(req);
+  const proxyUrl = params.get('proxy');
+  if (proxyUrl) {
+    return handleImageProxy(res, proxyUrl);
+  }
   const qLat = parseFloat(params.get('lat'));
   const qLon = parseFloat(params.get('lon'));
   if (Number.isFinite(qLat) && Number.isFinite(qLon) && Math.abs(qLat) <= 90 && Math.abs(qLon) <= 180) {
@@ -894,8 +996,11 @@ export default async function handler(req, res) {
       : await probeIbbVideoHost();
     const ordered = sortIbbIconic(ibb.cameras || []).slice(0, limit).map((c) => ({
       ...c,
+      image: c.image ? toProxyUrl(c.image) : '',
+      directImage: c.image || '',
       streamLive: probe.ok === true,
-      preferSnapshot: probe.ok !== true && Boolean(c.image),
+      preferSnapshot: false,
+      hlsClientDirect: true,
       badge: probe.ok === true ? 'LIVE' : 'IBB',
     }));
     return send(
@@ -954,7 +1059,17 @@ export default async function handler(req, res) {
     wantMeta ? fetchIbbCamerasBridged().catch(() => ({ cameras: [], ok: false })) : Promise.resolve(null),
   ]);
 
-  const cameras = [...hlsCams, ...nyc.cameras, ...london.cameras, ...finland.cameras, ...singapore.cameras, ...hongkong.cameras, ...nzta.cameras, ...austin.cameras];
+  const ibbSlice = wantMeta && Array.isArray(ibbMeta?.cameras) && ibbMeta.cameras.length
+    ? sortIbbIconic(ibbMeta.cameras).slice(0, Math.min(limit, 60)).map((c) => ({
+        ...c,
+        image: c.image ? toProxyUrl(c.image) : '',
+        directImage: c.image || '',
+        preferSnapshot: false,
+        hlsClientDirect: true,
+        badge: 'IBB',
+      }))
+    : [];
+  const cameras = [...hlsCams, ...ibbSlice, ...nyc.cameras, ...london.cameras, ...finland.cameras, ...singapore.cameras, ...hongkong.cameras, ...nzta.cameras, ...austin.cameras];
 
   // Aggregate catalogue metadata (full cached catalogues, not the sliced response) for the Optical Network HUD.
   let meta;
@@ -1015,6 +1130,7 @@ export default async function handler(req, res) {
         austin: austin.cameras.length,
         hongkong: hongkong.cameras.length,
         nzta: nzta.cameras.length,
+        ibb: ibbSlice.length,
         filteredBroken,
       },
       austinLive: austin.live,
