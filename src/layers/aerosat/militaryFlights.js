@@ -1,6 +1,9 @@
 // AeroSat Layer 1: Military & Emergency Squawk (7500/7600/7700) Aircraft
 // Sprint 2: Observed Live Trails + adsbdb Real Origin→Destination Great-Circle Routes
 // Data sources: /api/flights?kind=mil (adsb.lol + adsb.fi), /api/space?kind=sqk, /api/space?kind=route (adsbdb.com)
+// Visual upgrade: glowing cyan trails/route arcs, tactical callouts, Canlı Kokpit HUD (cockpitHud.js)
+
+import { enterCockpitMode, exitCockpitHud } from './cockpitHud.js';
 
 const EMERGENCY_SQUAWKS = Object.freeze({
   '7500': { label: '7500 · UÇAK KAÇIRMA', short: '7500 HIJACK', color: '#ff2a45' },
@@ -159,6 +162,40 @@ export function registerMilitaryFlights(ctx, registry) {
   let layerEnabled = false;
   let lastSource = 'adsb.lol+adsb.fi';
 
+  // Sleek dark compact tactical callout: "CALLSIGN · 420KT · 285°"
+  function calloutText(d) {
+    const cs = (d.callsign || '').trim() || d.icao.toUpperCase();
+    const kt = Math.round((d.vel || 0) * 1.94384);
+    const hdg = String(Math.round(((d.track || 0) % 360 + 360) % 360)).padStart(3, '0');
+    const core = `${cs} · ${d.ground ? 'YERDE' : kt + 'KT'} · ${hdg}°`;
+    return d.isEmergency && EMERGENCY_SQUAWKS[d.squawk] ? `⚠ ${EMERGENCY_SQUAWKS[d.squawk].short} · ${core}` : core;
+  }
+
+  function makeCallout(d, pos) {
+    const emerg = d.isEmergency;
+    return labels.add({
+      position: pos,
+      text: calloutText(d),
+      font: '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace',
+      fillColor: Cesium.Color.fromCssColorString(emerg ? '#ffd6de' : '#c9fbff'),
+      outlineColor: Cesium.Color.BLACK,
+      outlineWidth: 2,
+      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+      showBackground: true,
+      backgroundColor: Cesium.Color.fromCssColorString(emerg ? '#2a0610' : '#04121a').withAlpha(0.78),
+      backgroundPadding: new Cesium.Cartesian2(6, 3),
+      pixelOffset: new Cesium.Cartesian2(14, -16),
+      horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+      // Hide at globe scale to avoid clutter; emergencies stay visible farther out.
+      distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, emerg ? 9e6 : 2.6e6),
+      scaleByDistance: new Cesium.NearFarScalar(2e5, 1.0, 3e6, 0.82),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      id: { kind: PICK_KIND, key: d.icao },
+      show: false,
+    });
+  }
+
   function isVisible(rec) {
     if (!layerEnabled) return false;
     if (filterMode === 'sqk') return rec.isEmergency;
@@ -211,16 +248,16 @@ export function registerMilitaryFlights(ctx, registry) {
       drawn.add(icao);
 
       const positions = pts.map((p) => Cesium.Cartesian3.fromDegrees(p.lon, p.lat, p.alt));
-      const baseCss = rec.isEmergency ? '#ff4d5e' : (isSelected ? '#38f2ff' : '#ff9f1c');
-      const alpha = isSelected ? 0.9 : 0.45;
+      // Glowing cyan trails (flights.webp style); emergency squawks keep a red glow for safety.
+      const baseCss = rec.isEmergency ? '#ff4d6d' : (isSelected ? '#7ff6ff' : '#2fd8ff');
       trailLines.add({
         positions,
-        width: isSelected ? 2.6 : 1.5,
+        width: isSelected ? 9 : 6,
         arcType: Cesium.ArcType.GEODESIC,
-        material: Cesium.Material.fromType('PolylineDash', {
-          color: Cesium.Color.fromCssColorString(baseCss).withAlpha(alpha),
-          gapColor: Cesium.Color.TRANSPARENT,
-          dashLength: isSelected ? 14 : 10,
+        material: Cesium.Material.fromType('PolylineGlow', {
+          color: Cesium.Color.fromCssColorString(baseCss).withAlpha(isSelected ? 0.98 : 0.8),
+          glowPower: isSelected ? 0.28 : 0.2,
+          taperPower: 0.6,
         }),
       });
     };
@@ -252,12 +289,12 @@ export function registerMilitaryFlights(ctx, registry) {
 
     routeLines.add({
       positions: [oPos, dPos],
-      width: 2.2,
+      width: 7,
       arcType: Cesium.ArcType.GEODESIC,
-      material: Cesium.Material.fromType('PolylineDash', {
-        color: Cesium.Color.fromCssColorString('#38f2ff').withAlpha(0.85),
-        gapColor: Cesium.Color.TRANSPARENT,
-        dashLength: 18,
+      material: Cesium.Material.fromType('PolylineGlow', {
+        color: Cesium.Color.fromCssColorString('#38f2ff').withAlpha(0.9),
+        glowPower: 0.22,
+        taperPower: 1.0,
       }),
     });
 
@@ -498,51 +535,29 @@ export function registerMilitaryFlights(ctx, registry) {
           id: { kind: PICK_KIND, key: icao },
           show: false,
         });
-        let lbl = null;
-        if (data.isEmergency) {
-          lbl = labels.add({
-            position: pos,
-            text: `⚠ ${EMERGENCY_SQUAWKS[data.squawk].short}${data.callsign ? ' · ' + data.callsign : ''}`,
-            font: 'bold 11px ui-monospace, monospace',
-            fillColor: Cesium.Color.fromCssColorString('#ff4d5e'),
-            outlineColor: Cesium.Color.BLACK,
-            outlineWidth: 3,
-            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-            pixelOffset: new Cesium.Cartesian2(0, -22),
-            id: { kind: PICK_KIND, key: icao },
-            show: false,
-          });
-        }
-        rec = { ...data, bb, lbl };
+        const lbl = makeCallout(data, pos);
+        rec = { ...data, bb, lbl, seenAt: nowMs };
         records.set(icao, rec);
       } else {
         const wasEmerg = rec.isEmergency;
         Object.assign(rec, data);
+        rec.seenAt = nowMs;
         rec.bb.position = pos;
         rec.bb.rotation = -Cesium.Math.toRadians(data.track || 0);
         if (wasEmerg !== data.isEmergency) {
           rec.bb.image = data.isEmergency ? emergIcon : milIcon;
           rec.bb.scale = isSel ? 0.95 : (data.isEmergency ? 0.78 : 0.56);
         }
-        if (data.isEmergency && !rec.lbl) {
-          rec.lbl = labels.add({
-            position: pos,
-            text: `⚠ ${EMERGENCY_SQUAWKS[data.squawk].short}${data.callsign ? ' · ' + data.callsign : ''}`,
-            font: 'bold 11px ui-monospace, monospace',
-            fillColor: Cesium.Color.fromCssColorString('#ff4d5e'),
-            outlineColor: Cesium.Color.BLACK,
-            outlineWidth: 3,
-            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-            pixelOffset: new Cesium.Cartesian2(0, -22),
-            id: { kind: PICK_KIND, key: icao },
-            show: false,
-          });
-        } else if (!data.isEmergency && rec.lbl) {
-          labels.remove(rec.lbl);
-          rec.lbl = null;
-        } else if (rec.lbl) {
+        if (!rec.lbl) {
+          rec.lbl = makeCallout(data, pos);
+        } else {
           rec.lbl.position = pos;
-          rec.lbl.text = `⚠ ${EMERGENCY_SQUAWKS[data.squawk].short}${data.callsign ? ' · ' + data.callsign : ''}`;
+          rec.lbl.text = calloutText(data);
+          if (wasEmerg !== data.isEmergency) {
+            rec.lbl.fillColor = Cesium.Color.fromCssColorString(data.isEmergency ? '#ffd6de' : '#c9fbff');
+            rec.lbl.backgroundColor = Cesium.Color.fromCssColorString(data.isEmergency ? '#2a0610' : '#04121a').withAlpha(0.78);
+            rec.lbl.distanceDisplayCondition = new Cesium.DistanceDisplayCondition(0, data.isEmergency ? 9e6 : 2.6e6);
+          }
         }
       }
     }
@@ -571,6 +586,43 @@ export function registerMilitaryFlights(ctx, registry) {
     if (sel?.kind === PICK_KIND) ctx.selection?.renderInfo();
   }
 
+  // ── Canlı Kokpit HUD / 3. Şahıs Takip ──
+  function flightTelemetry(icao) {
+    const f = records.get(icao);
+    if (!f || !layerEnabled) return null;
+    const cs = sanitizeCallsign(f.callsign);
+    const rt = cs ? routeCache.get(cs) : null;
+    const routeText = rt?.found
+      ? `${rt.origin.iata || rt.origin.icao} → ${rt.destination.iata || rt.destination.icao}`
+      : '';
+    return {
+      key: f.icao,
+      callsign: (f.callsign || '').trim(),
+      type: f.type,
+      reg: f.reg,
+      squawk: f.squawk,
+      lon: f.lon,
+      lat: f.lat,
+      alt: f.alt,
+      vel: f.vel,
+      track: f.track,
+      vrate: f.vrate,
+      ground: f.ground,
+      seenAt: f.seenAt || Date.now(),
+      routeText,
+    };
+  }
+
+  function startCockpit(icao, view) {
+    if (!icao || !records.has(icao) || !layerEnabled) {
+      ctx.toast?.('Önce haritadan bir askeri/acil uçuş seçin');
+      return;
+    }
+    enterCockpitMode(ctx.viewer, () => flightTelemetry(icao), { Cesium, view });
+  }
+
+  const ACT_BTN_STYLE = 'font-size:10px;padding:3px 8px;border-radius:4px;border:1px solid rgba(56,242,255,.55);background:rgba(56,242,255,.12);color:#b9fbff;cursor:pointer;margin:2px 4px 2px 0';
+
   function wireControls() {
     const selEl = document.getElementById('aerosat-mil-filter');
     if (selEl && !selEl.dataset.bound) {
@@ -589,6 +641,16 @@ export function registerMilitaryFlights(ctx, registry) {
         rebuildTrails();
         ctx.requestRender();
       });
+    }
+    for (const [id, view] of [['aerosat-mil-cockpit', 'first'], ['aerosat-mil-chase', 'third']]) {
+      const b = document.getElementById(id);
+      if (b && !b.dataset.bound) {
+        b.dataset.bound = '1';
+        b.addEventListener('click', () => {
+          const sel = ctx.selection?.getSelected();
+          startCockpit(sel?.kind === PICK_KIND ? sel.key : selectedIcao, view);
+        });
+      }
     }
   }
 
@@ -614,6 +676,10 @@ export function registerMilitaryFlights(ctx, registry) {
         <span>Gözlemlenen uçuş izleri (canlı)</span>
       </label>
       <span id="aerosat-mil-sqk-stat">Aktif acil squawk: bekleniyor…</span>
+      <div style="display:flex;flex-wrap:wrap;margin-top:4px">
+        <button type="button" id="aerosat-mil-cockpit" style="${ACT_BTN_STYLE}">🛩️ Kokpit HUD</button>
+        <button type="button" id="aerosat-mil-chase" style="${ACT_BTN_STYLE}">🎥 3. Şahıs Takip</button>
+      </div>
     `,
     init() {
       wireControls();
@@ -626,6 +692,7 @@ export function registerMilitaryFlights(ctx, registry) {
     },
     disable() {
       layerEnabled = false;
+      exitCockpitHud();
       selectedIcao = null;
       clearRouteGraphics();
       trailLines.removeAll();
@@ -725,6 +792,15 @@ export function registerMilitaryFlights(ctx, registry) {
         range: 1.8e5,
         trackRange: 9e4,
         rows,
+        html: `<div style="display:flex;flex-wrap:wrap;margin-top:6px">
+          <button type="button" data-aerosat-cockpit="first" style="${ACT_BTN_STYLE}">🛩️ Kokpit HUD</button>
+          <button type="button" data-aerosat-cockpit="third" style="${ACT_BTN_STYLE}">🎥 3. Şahıs Takip</button>
+        </div>`,
+        after() {
+          document.querySelectorAll('#info-extra [data-aerosat-cockpit]').forEach((b) => {
+            b.onclick = () => startCockpit(f.icao, b.dataset.aerosatCockpit);
+          });
+        },
       };
     },
     search(q) {
