@@ -59,7 +59,32 @@ export function createChokepointsLayer(ctx) {
   const { Cesium, scene, viewer } = ctx;
   let points = null, rings = null, labels = null, corridors = null;
   let enabled = false, entry = null, highlightRing = null;
+  let liveRiskById = {};
   const byId = new Map(CHOKEPOINTS.map((c) => [c.id, c]));
+  const pointById = new Map();
+  const ringById = new Map();
+
+  function applyLiveRiskColors() {
+    for (const c of CHOKEPOINTS) {
+      const r = liveRiskById[c.id];
+      const css = r?.riskLevel === 'CRITICAL' ? '#ff3b5c' : r?.riskLevel === 'HIGH' ? '#ff8c00' : '#ffb300';
+      const col = Cesium.Color.fromCssColorString(css);
+      const pt = pointById.get(c.id);
+      const rg = ringById.get(c.id);
+      if (pt) pt.color = col;
+      if (rg) rg.outlineColor = col.withAlpha(0.85);
+    }
+    ctx.requestRender();
+  }
+
+  function ingestMaritimeRisk(data) {
+    if (!data?.chokepoints) return;
+    liveRiskById = data.chokepoints;
+    applyLiveRiskColors();
+  }
+
+  if (ctx.state?.geopolMaritime) ingestMaritimeRisk(ctx.state.geopolMaritime);
+  ctx.bus?.on?.('geopol:maritime-security', ingestMaritimeRisk);
 
   function build() {
     if (points) return;
@@ -70,10 +95,12 @@ export function createChokepointsLayer(ctx) {
     for (const c of CHOKEPOINTS) {
       const pos = Cesium.Cartesian3.fromDegrees(c.lon, c.lat);
       const id = { kind: 'm-choke', key: c.id };
-      points.add({ position: pos, pixelSize: 9, color: Cesium.Color.fromCssColorString('#ffb300'), outlineColor: Cesium.Color.BLACK, outlineWidth: 1.5,
+      const pt = points.add({ position: pos, pixelSize: 9, color: Cesium.Color.fromCssColorString('#ffb300'), outlineColor: Cesium.Color.BLACK, outlineWidth: 1.5,
         disableDepthTestDistance: Number.POSITIVE_INFINITY, id });
-      rings.add({ position: pos, pixelSize: 22, color: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.0),
+      const rg = rings.add({ position: pos, pixelSize: 22, color: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.0),
         outlineColor: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.8), outlineWidth: 1.5, disableDepthTestDistance: Number.POSITIVE_INFINITY, id });
+      pointById.set(c.id, pt);
+      ringById.set(c.id, rg);
       const isCanakkale = c.id === 'canakkale';
       const isIstanbul = c.id === 'istanbul';
       labels.add({ position: pos, text: c.name.toLocaleUpperCase('tr-TR'), font: 'bold 11px sans-serif', fillColor: Cesium.Color.fromCssColorString('#ffd166'),
@@ -87,6 +114,7 @@ export function createChokepointsLayer(ctx) {
         material: Cesium.Material.fromType('PolylineDash', { color: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.7), dashLength: 12 }), id });
     }
     highlightRing = rings;
+    applyLiveRiskColors();
   }
 
   function setVisible(on) { for (const c of [points, rings, labels, corridors]) if (c) c.show = on; ctx.requestRender(); }
@@ -116,21 +144,37 @@ export function createChokepointsLayer(ctx) {
   function pick(kind, key) {
     if (kind !== 'm-choke') return null;
     const c = byId.get(key); if (!c) return null;
+    const risk = liveRiskById[c.id] || ctx.state?.geopolMaritime?.chokepoints?.[c.id] || null;
+    const rows = [
+      ['Boyut', esc(c.dims)],
+      ['Stratejik önem', esc(c.role)],
+      ['Ana yükler', esc(c.cargo)],
+      ['Ana rota', esc(c.route)],
+      ['Merkez', c.lat.toFixed(3) + ', ' + c.lon.toFixed(3)],
+    ];
+    if (risk) {
+      rows.push(['Canlı Risk Seviyesi', '<strong style="color:' + esc(risk.riskColor || '#ffd166') + '">' + esc(risk.riskLabelTr || risk.riskLevel) + '</strong> (UKMTO + US MARAD)']);
+      rows.push(['UKMTO Olayları', 'Son 30 gün: <b>' + risk.ukmto30dCount + '</b> · Son 7 gün: <b>' + risk.ukmto7dCount + '</b>']);
+      if (risk.latestIncident) {
+        rows.push(['Son UKMTO Uyarısı', esc(risk.latestIncident.type + ' · ' + (risk.latestIncident.details || '').slice(0, 140))]);
+      }
+      if (risk.matchedAdvisories?.length) {
+        rows.push(['Aktif MARAD Uyarıları', risk.matchedAdvisories.map((a) => '<a href="' + esc(a.url) + '" target="_blank" rel="noopener">' + esc(a.code || a.title.slice(0, 42)) + ' ↗</a>').join(' · ')]);
+      } else {
+        rows.push(['Aktif MARAD Uyarıları', 'Eşleşen aktif uyarı yok']);
+      }
+    } else {
+      rows.push(['Canlı Risk', 'UKMTO/MARAD korelasyonu yükleniyor…']);
+    }
+    rows.push(['Canlı AIS', 'Mevcut canlı AIS yalnızca Baltık\'ı kapsar (Digitraffic)']);
+    rows.push(['Not', 'Coğrafi bağlam sabit referanstır; risk göstergeleri canlı UKMTO ve US MARAD verilerinden türetilir.']);
     return {
       kind: 'STRATEJİK GEÇİT · BOĞAZ/KANAL',
       title: c.name + ' (' + c.en + ')',
-      sourceBadge: 'Coğrafi referans',
-      reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+      sourceBadge: risk ? 'Referans + UKMTO/MARAD' : 'Coğrafi referans',
+      reliabilityLabel: risk ? ctx.RELIABILITY.LIVE : ctx.RELIABILITY.OPEN_DATA,
       position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat), range: c.height,
-      rows: [
-        ['Boyut', esc(c.dims)],
-        ['Stratejik önem', esc(c.role)],
-        ['Ana yükler', esc(c.cargo)],
-        ['Ana rota', esc(c.route)],
-        ['Merkez', c.lat.toFixed(3) + ', ' + c.lon.toFixed(3)],
-        ['Canlı AIS', 'Bu geçitte canlı gemi verisi yok — mevcut canlı AIS yalnızca Baltık\'ı kapsar (Digitraffic)'],
-        ['Not', 'Bağlam bilgileri yaklaşık, genel kabul görmüş değerlerdir; canlı trafik sayımı değildir.'],
-      ],
+      rows,
     };
   }
 

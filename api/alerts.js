@@ -1,4 +1,5 @@
-import { send, fetchWithTimeout } from './_util.js';
+import { send, query, fetchWithTimeout } from './_util.js';
+import { handleGeopol } from './_geopol.js';
 
 // Unified Live Alert Center: aggregates ONLY real, verified alerts from:
 // 1. AFAD / EMSC (Turkey & nearby M4.0+ quakes in last 24h, plus global M6.0+)
@@ -160,6 +161,10 @@ async function fetchIodaAlerts() {
 const SEV_RANK = { critical: 0, high: 1, warn: 2 };
 
 export default async function handler(req, res) {
+  const q = query(req);
+  if ((q.get('mode') || '').toLowerCase() === 'geopol') {
+    return handleGeopol(req, res, q);
+  }
   const t0 = Date.now();
   const [quakes, squawks, gdacs, ioda] = await Promise.all([
     fetchQuakeAlerts(),
