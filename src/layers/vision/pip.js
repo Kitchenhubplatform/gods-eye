@@ -438,7 +438,8 @@ export function initCameraPip(ctx, camerasApi) {
   function startPlayback(inst) {
     const cam = inst.cam;
     const isIbb = cam.kind === 'ibb' || String(cam.id || '').startsWith('ibb-');
-    const hasHls = Boolean(cam.stream && (cam.kind === 'hls' || isIbb));
+    const ibbPreferSnap = isIbb && (cam.preferSnapshot === true || cam.streamLive === false) && Boolean(cam.image);
+    const hasHls = Boolean(cam.stream && (cam.kind === 'hls' || (isIbb && !ibbPreferSnap)));
     const hasImg = Boolean(cam.image);
 
     const markOffline = () => {

@@ -30,7 +30,19 @@ const base = process.env.BASE_PATH || '/';
 export default defineConfig({
   base,
   define: { CESIUM_BASE_URL: JSON.stringify(`${base}${cesiumBaseUrl}`) },
-  build: { chunkSizeWarningLimit: 6000, target: ['es2020', 'safari14', 'chrome87', 'firefox78'] },
+  build: {
+    chunkSizeWarningLimit: 6000,
+    target: ['es2020', 'safari14', 'chrome87', 'firefox78'],
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/cesium') || id.includes('node_modules/@cesium')) return 'vendor-cesium';
+          if (id.includes('node_modules/hls.js')) return 'vendor-hls';
+          if (id.includes('node_modules/satellite.js')) return 'vendor-satellite';
+        },
+      },
+    },
+  },
   plugins: [
     viteStaticCopy({
       targets: [

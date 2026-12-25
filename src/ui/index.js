@@ -44,7 +44,7 @@ export function initTacticalUI(ctx, registry, cyberStore) {
     <button type="button" class="tac-btn" id="tac-btn-zen" title="Harita Odaklı Temiz Görünüm (H tuşu)">
       <span>▣ ODAK</span>
     </button>
-    <span class="tac-sensor-pill" id="tac-sensor-pill" hidden></span>
+    <span class="tac-sensor-pill" id="tac-sensor-pill" title="Aktif sensör filtresi (NVG / Termal / CRT)" aria-label="Aktif sensör filtresi" hidden></span>
   `;
   document.body.appendChild(dock);
 

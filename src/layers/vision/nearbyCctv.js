@@ -1,3 +1,4 @@
+import { VERIFIED_HLS_CAMERAS, VERIFIED_AUSTIN_SEED } from './streams.js';
 // Vision · Hyper-Realistic Auto-Open Live CCTV HUD on Zoom-In (+ Optional Konumum fly-in)
 // - Auto-opens automatically at ANY zoomed-in city/district point (<= 45 km) in BOTH 3D and 2D/Columbus view,
 //   WITHOUT requiring geolocation permission or manual layer toggling.
@@ -154,11 +155,8 @@ export function initNearbyCctv(ctx) {
       } catch { /* fallback to seed */ }
     }
     if (state.liveById.size === 0) {
-      try {
-        const mod = await import('./streams.js');
-        addCameras(mod.VERIFIED_HLS_CAMERAS || []);
-        addCameras(mod.VERIFIED_AUSTIN_SEED || []);
-      } catch { /* ignore */ }
+      addCameras(VERIFIED_HLS_CAMERAS || []);
+      addCameras(VERIFIED_AUSTIN_SEED || []);
     }
   }
 
@@ -492,7 +490,8 @@ export function initNearbyCctv(ctx) {
   function startCameraOnSlot(slot, cam, onBroken) {
     if (slot.destroyed) return;
     const isIbb = cam.kind === 'ibb';
-    const hasHls = Boolean(cam.stream && (cam.kind === 'hls' || isIbb));
+    const ibbPreferSnap = isIbb && (cam.preferSnapshot === true || cam.streamLive === false) && Boolean(cam.image);
+    const hasHls = Boolean(cam.stream && (cam.kind === 'hls' || (isIbb && !ibbPreferSnap)));
     const hasImg = Boolean(cam.image);
 
     if (isIbb) {

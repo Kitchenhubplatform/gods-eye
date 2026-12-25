@@ -395,6 +395,7 @@
 }
 
 /* === Sprint 2: Command Palette (Cmd+K), RIPEstat BGP Lookup, Sensor Sync & Mobile Polish === */
+.tac-sensor-pill[hidden] { display: none !important; }
 .tac-sensor-pill {
   display: inline-flex;
   align-items: center;

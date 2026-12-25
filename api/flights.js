@@ -4,8 +4,8 @@
 // Output rows: [icao24, callsign, country, lon, lat, altMeters, onGround, velMs, trackDeg, vrateMs, squawk, type, reg]
 import { send, query, fetchWithTimeout } from './_util.js';
 
-const OPENSKY_TIMEOUT_MS = 3000;
-const OPENSKY_BACKOFF_MS = 120000;
+const OPENSKY_TIMEOUT_MS = 2200;
+const OPENSKY_BACKOFF_MS = 300000;
 const FALLBACK_TIMEOUT_MS = 3500;
 
 let openskyDownUntil = 0;
@@ -131,15 +131,15 @@ export default async function handler(req, res) {
     return reply(502, { source: null, sources: [], time: Math.floor(Date.now() / 1000), rows: [] });
   }
 
-  // Try OpenSky first when auto & not explicitly adsb/global-fallback
-  if (sourceParam !== 'adsb' && scope !== 'adsb-global') {
+  // Try OpenSky first when auto & not in backoff & not explicitly adsb/global-fallback
+  if (sourceParam !== 'adsb' && scope !== 'adsb-global' && Date.now() >= openskyDownUntil) {
     try {
       const d = await fromOpenSky();
       if (d.rows.length > 0) return reply(200, d);
-      errors.push('opensky: empty');
+      openskyDownUntil = Date.now() + OPENSKY_BACKOFF_MS;
     } catch (e) {
-      if (e.message !== 'backoff') openskyDownUntil = Date.now() + OPENSKY_BACKOFF_MS;
-      errors.push('opensky: ' + e.message);
+      openskyDownUntil = Date.now() + OPENSKY_BACKOFF_MS;
+      errors.push('opensky: ' + (e.name === 'AbortError' ? 'timeout' : e.message));
     }
   }
 
