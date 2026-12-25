@@ -9,6 +9,7 @@
 // Strict policy: public cameras only — no face recognition, no license plate reading, no person tracking.
 import { send, query, fetchWithTimeout } from './_util.js';
 import { readBridge, BRIDGE_SOURCE } from './_bridge.js';
+import { ISTANBUL_HLS_CAMERAS } from './_istanbul-hls.js';
 
 const AUSTIN_API = 'https://data.austintexas.gov/resource/b4k4-adkb.json';
 const TFL_JAMCAM_API = 'https://api.tfl.gov.uk/Place/Type/JamCam';
@@ -710,31 +711,12 @@ function sortIbbIconic(cams) {
 // İstanbul live HLS catalogue (public/data/istanbul-hls.json): streamlock.net mobese/traffic streams
 // + official kamerayayin.ibb.istanbul touristic streams. Replaces the dead hls.ibb.gov.tr TKM streams
 // (unreachable even from Türkiye). Both replacement hosts answer HTTP 200 from TR networks.
-let istanbulHlsCatalog = null;
+// Bundled module (api/_istanbul-hls.js) instead of fs read: Vercel serverless functions do not
+// include public/ static assets, so reading public/data/istanbul-hls.json failed in production.
 async function loadIstanbulHlsCatalog() {
-  if (istanbulHlsCatalog) return istanbulHlsCatalog;
-  const { readFile } = await import('node:fs/promises');
-  const path = await import('node:path');
-  const candidates = [
-    path.resolve(process.cwd(), 'public', 'data', 'istanbul-hls.json'),
-    path.resolve(process.cwd(), 'dist', 'data', 'istanbul-hls.json'),
-    path.resolve(process.cwd(), 'data', 'istanbul-hls.json'),
-  ];
-  for (const p of candidates) {
-    try {
-      const j = JSON.parse(await readFile(p, 'utf8'));
-      const cams = (Array.isArray(j?.cameras) ? j.cameras : []).filter(
-        (c) => c && c.stream && !String(c.stream).includes('hls.ibb.gov.tr') && Number.isFinite(c.lat) && Number.isFinite(c.lon),
-      );
-      if (cams.length) {
-        istanbulHlsCatalog = cams;
-        return cams;
-      }
-    } catch { /* try next */ }
-  }
-  // Bundled fallback: fetch the static file from this deployment's own origin is not possible here,
-  // so return empty and let callers fall back to the legacy İBB list (filtered below).
-  return [];
+  return (Array.isArray(ISTANBUL_HLS_CAMERAS) ? ISTANBUL_HLS_CAMERAS : []).filter(
+    (c) => c && c.stream && !String(c.stream).includes('hls.ibb.gov.tr') && Number.isFinite(c.lat) && Number.isFinite(c.lon),
+  );
 }
 
 async function fetchIstanbulLiveHls() {
