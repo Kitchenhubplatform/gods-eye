@@ -1,12 +1,10 @@
-// Vision specialist domain: verified public live cameras (ALLEYSONME, Caltrans HLS, TfL London, Finland Digitraffic, Austin)
+// Vision specialist domain: verified public live cameras (ALLEYSONME, Caltrans HLS, TfL London, Finland Digitraffic, Austin, İBB TR bridge)
 // + 2x2 / 3x3 Live Camera Wall (Kontrol Odası Modu)
 // + verified global & Turkish live news TV/radio streams with automated HLS health checks.
-// + Konumum · Yakın CCTV (geolocation) and zoom-in auto-open live CCTV dock.
-// + İstanbul Canlı Ulaşım (Metrobüs, İETT, Metro/Tramvay & Şehir Hatları Vapur).
+// + Hyper-realistic zoom-in auto-open live CCTV HUD (no geolocation required) + optional Konumum fly-in.
 import { registerCamerasLayer } from './cameras.js';
 import { registerMediaLayer } from './media.js';
 import { initNearbyCctv } from './nearbyCctv.js';
-import { registerIstanbulTransit } from './istanbulTransit.js';
 import { initCameraWall } from './wall.js';
 
 export function register(ctx, registry) {
@@ -21,10 +19,5 @@ export function register(ctx, registry) {
     initNearbyCctv(ctx);
   } catch (err) {
     console.warn('[vision:nearby] init failed:', err);
-  }
-  try {
-    registerIstanbulTransit(ctx, registry);
-  } catch (err) {
-    console.warn('[vision:istanbul-transit] register failed:', err);
   }
 }
