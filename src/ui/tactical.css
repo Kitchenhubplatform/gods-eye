@@ -659,3 +659,144 @@
   }
   .tac-cmdk-hint { display: none; }
 }
+
+/* === Sprint 2 Hotfix: Unified Zero-Overlap HUD Layout Grid (Desktop & Mobile) === */
+#topbar {
+  flex-wrap: nowrap;
+  gap: 10px !important;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#topbar::-webkit-scrollbar { display: none; }
+#topbar > * { flex-shrink: 0; }
+#topbar .search, #topbar #search-wrap { flex: 1 1 180px; min-width: 120px; }
+
+/* Desktop non-overlapping vertical stack (right edge):
+   0..22px   : #ticker
+   28..62px  : #hud
+   70..108px : #tac-dock
+   116px+    : #media / .tac-drawer (bottom)
+   Top-right : 0..46px #topbar | 54..86px #ge-alert-btn | 94px+ #info / #ge-alert-drawer / .tac-drawer */
+#ge-alert-btn {
+  top: 54px !important;
+  right: 12px !important;
+  z-index: 42 !important;
+}
+#ge-alert-drawer {
+  top: 94px !important;
+  right: 12px !important;
+  max-height: calc(100vh - 216px) !important;
+  z-index: 46 !important;
+}
+#info {
+  top: 94px !important;
+  right: 12px !important;
+  max-height: calc(100vh - 216px);
+  overflow-y: auto;
+  z-index: 32 !important;
+}
+#tac-dock {
+  right: 12px !important;
+  bottom: 70px !important;
+  z-index: 38 !important;
+}
+.tac-drawer {
+  top: 94px !important;
+  right: 12px !important;
+  bottom: 116px !important;
+  z-index: 44 !important;
+}
+#media {
+  right: 12px !important;
+  bottom: 116px !important;
+  z-index: 35 !important;
+}
+#ge-health-bar {
+  bottom: 28px !important;
+  left: 316px !important;
+  transform: none !important;
+  z-index: 33 !important;
+  max-width: calc(100vw - 680px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.has-ticker #ge-health-bar {
+  bottom: 28px !important;
+}
+#panel.closed ~ #ge-health-bar {
+  left: 52px !important;
+}
+#nc-dock {
+  bottom: 64px !important;
+  z-index: 34 !important;
+}
+#toast {
+  bottom: 118px !important;
+  z-index: 60 !important;
+}
+
+/* Tablet / Narrow Desktop: avoid health-bar colliding with #hud or #tac-dock */
+@media (max-width: 1120px) {
+  #ge-health-bar {
+    display: none !important;
+  }
+}
+
+/* Mobile Zero-Overlap Stack:
+   0..22px   : #ticker
+   26..56px  : #hud
+   62..102px : #tac-dock (horizontal scroll)
+   110px+    : #info / #nc-dock / .tac-drawer */
+@media (max-width: 768px) {
+  #ge-alert-btn {
+    top: calc(52px + env(safe-area-inset-top, 0px)) !important;
+    right: 8px !important;
+  }
+  #ge-alert-drawer {
+    top: calc(92px + env(safe-area-inset-top, 0px)) !important;
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    max-height: 55vh !important;
+  }
+  #hud {
+    bottom: calc(26px + env(safe-area-inset-bottom, 0px)) !important;
+    left: 8px !important;
+    right: 8px !important;
+  }
+  #tac-dock {
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(62px + env(safe-area-inset-bottom, 0px)) !important;
+    justify-content: flex-start;
+  }
+  .tac-drawer {
+    top: auto !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+    max-height: 56vh !important;
+  }
+  #info {
+    top: auto !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+    max-height: 44vh !important;
+  }
+  #nc-dock {
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  #media {
+    top: calc(94px + env(safe-area-inset-top, 0px)) !important;
+    bottom: auto !important;
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+  }
+  #ge-health-bar {
+    display: none !important;
+  }
+}
