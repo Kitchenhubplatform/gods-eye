@@ -669,7 +669,7 @@
 }
 #topbar::-webkit-scrollbar { display: none; }
 #topbar > * { flex-shrink: 0; }
-#topbar .search, #topbar #search-wrap { flex: 1 1 180px; min-width: 120px; }
+#topbar #search, #topbar .search, #topbar #search-wrap { flex: 1 1 220px; min-width: 160px; }
 
 /* Desktop non-overlapping vertical stack (right edge):
    0..22px   : #ticker
@@ -748,6 +748,19 @@ html.has-ticker #ge-health-bar {
    62..102px : #tac-dock (horizontal scroll)
    110px+    : #info / #nc-dock / .tac-drawer */
 @media (max-width: 768px) {
+  #topbar {
+    gap: 6px !important;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+    justify-content: space-between;
+  }
+  #topbar #search {
+    display: none !important;
+  }
+  #topbar .brand {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
   #ge-alert-btn {
     top: calc(52px + env(safe-area-inset-top, 0px)) !important;
     right: 8px !important;
