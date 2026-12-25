@@ -1,7 +1,8 @@
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './style.css';
-import { readTokens, createRealism } from './realism.js';
+import { readTokens, saveTokens, createRealism } from './realism.js';
+import { createCinemaShaders } from './shaders/cinemaShaders.js';
 import { toMgrs } from './mgrs.js';
 import { createExtras } from './extras.js';
 import { createContext } from './core/context.js';
@@ -103,6 +104,7 @@ const requestRender = () => scene.requestRender();
 const realism = createRealism({ viewer, LOW_POWER, toast, requestRender, autoBasemap: true,
   onStatus: (text, state) => feedStatus('feed-3d', state, text),
   onBasemapsChanged: () => { renderBasemapButtons(); if (!realism.state.tiles3d) { $('l-3d').checked = false; $('l-3d').disabled = true; $('l-3d-hint').textContent = 'token geçersiz'; } } }, TOKENS);
+const cinemaShaders = createCinemaShaders({ viewer, LOW_POWER, requestRender });
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
 // Restore camera from URL hash (#lat,lon,altMeters[&m=2d]) or start over Türkiye.
@@ -122,8 +124,23 @@ function portraitGlobeAltitude() {
 }
 (function initCamera() {
   const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),([\d.]+)/);
-  if (m) viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(+m[2], +m[1], +m[3]) });
-  else viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(33, 36, portraitGlobeAltitude()) });
+  if (m) {
+    viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(+m[2], +m[1], +m[3]) });
+    return;
+  }
+  if (window.innerWidth < window.innerHeight) {
+    viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(33, 37, portraitGlobeAltitude()) });
+  } else {
+    // Cinematic slightly-oblique orbital framing over Europe / Türkiye / Mediterranean showing Rayleigh limb glow
+    viewer.camera.setView({
+      destination: Cesium.Cartesian3.fromDegrees(29.5, 34.0, 13.6e6),
+      orientation: {
+        heading: Cesium.Math.toRadians(-4),
+        pitch: Cesium.Math.toRadians(-86),
+        roll: 0,
+      },
+    });
+  }
 })();
 
 function cameraCenter() {
@@ -144,7 +161,7 @@ function flyTo(lat, lon, alt = 1.2e6, rect) {
 
 // ───────────────────────────── modular core ─────────────────────────────
 const ctx = createContext({
-  Cesium, viewer, scene, realism, LOW_POWER, STATIC, BASE, CORS_PROXY,
+  Cesium, viewer, scene, realism, cinemaShaders, LOW_POWER, STATIC, BASE, CORS_PROXY,
   $, fmt, timeStr, escapeHtml, toast, requestRender, feedStatus, cameraCenter, flyTo,
 });
 const registry = createRegistry(ctx);
@@ -582,10 +599,50 @@ $('scene-select').onchange = (e) => {
   if (sc) realism.flyTo(sc);
 };
 setMode('real');
+cinemaShaders.setMode('none');
 document.querySelectorAll('#look button').forEach((b) => (b.onclick = () => {
   document.querySelectorAll('#look button').forEach((x) => x.classList.toggle('on', x === b));
   $('globe').className = b.dataset.l === 'none' ? '' : b.dataset.l;
+  cinemaShaders.setMode(b.dataset.l);
 }));
+
+// 1-click Photorealistic 3D Tiles / Cesium ion token modal
+(function initTokenModal() {
+  const modal = $('token-modal');
+  const inpIon = $('tm-ion');
+  const inpGoogle = $('tm-google');
+  const btnTop = $('token-open');
+  const btnPanel = $('token-open-panel');
+  if (!modal) return;
+  if (realism.hasTiles && btnTop) {
+    btnTop.classList.add('active');
+    btnTop.textContent = '3D AKTİF';
+  }
+  const open = () => {
+    if (inpIon) inpIon.value = TOKENS.ion || '';
+    if (inpGoogle) inpGoogle.value = TOKENS.google || '';
+    modal.hidden = false;
+    setTimeout(() => inpIon?.focus(), 30);
+  };
+  const close = () => { modal.hidden = true; };
+  btnTop?.addEventListener('click', open);
+  btnPanel?.addEventListener('click', open);
+  $('token-close')?.addEventListener('click', close);
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) close(); });
+  $('tm-save')?.addEventListener('click', () => {
+    const ion = inpIon?.value?.trim() || '';
+    const google = inpGoogle?.value?.trim() || '';
+    saveTokens({ ion, google });
+    toast(ion || google ? '3D anahtar kaydedildi — fotogerçekçi 3D yükleniyor…' : 'Anahtar temizlendi — yeniden yükleniyor…');
+    setTimeout(() => location.reload(), 450);
+  });
+  $('tm-clear')?.addEventListener('click', () => {
+    saveTokens({ ion: '', google: '' });
+    toast('3D anahtarlar temizlendi — yeniden yükleniyor…');
+    setTimeout(() => location.reload(), 450);
+  });
+})();
 
 // ───────────────────────────── register existing layers ─────────────────────────────
 function bindExistingCheckbox(id, cbId) {
@@ -682,4 +739,4 @@ hud(); loadFlights(); loadSats(); loadQuakes();
 
 // PWA: installable app + offline shell (production builds only)
 if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => navigator.serviceWorker.register(`${BASE}sw.js`, { scope: BASE }).catch((e) => console.warn('sw', e.message)));
-window.godsEye = { Cesium, realism, viewer, ctx, registry, selection, viewmode, flights, get sats() { return sats; }, quakes }; // handy for console debugging
+window.godsEye = { Cesium, realism, cinemaShaders, viewer, ctx, registry, selection, viewmode, flights, get sats() { return sats; }, quakes }; // handy for console debugging

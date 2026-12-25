@@ -61,10 +61,11 @@
       <button type="button" data-vm="2d" title="2D Harita">2D</button>
       <button type="button" data-vm="25d" title="2.5D Columbus">2.5D</button>
     </div>
+    <button type="button" id="token-open" class="key-btn" title="Google Photorealistic 3D Tiles / Cesium ion anahtarı ekle">3D KEY</button>
     <div class="clock"><span id="utc">--:--:--</span> UTC</div>
   </header>
 
-  <aside id="panel">
+  <aside id="panel" class="closed">
     <section>
       <h2>KATMANLAR <small>LAYERS</small></h2>
       <div class="layer-group" data-group="aviation">
@@ -134,6 +135,7 @@
       <h2>GÖRÜNÜM <small>VIEW</small></h2>
       <div class="seg" id="mode"><button data-m="real" class="on">Gerçekçi</button><button data-m="tactical">Taktik</button></div>
       <label class="layer"><input type="checkbox" id="l-3d" checked /><span class="dot c-3d"></span>Fotogerçekçi 3D (Google) <em id="l-3d-hint" class="hint"></em></label>
+      <div class="sub"><button type="button" id="token-open-panel" class="inline-key-btn">🔑 Cesium ion / Google 3D Anahtarı Ekle</button></div>
       <label class="layer"><input type="checkbox" id="l-night" /><span class="dot c-night"></span>Gece ışıkları (NASA)</label>
       <label class="sub-inline">Sahne <select id="scene-select">
         <option value="">— uç —</option>
@@ -145,7 +147,7 @@
       <div class="seg" id="basemap"></div>
       <h2>FİLTRE <small>SENSOR</small></h2>
       <div class="seg" id="look">
-        <button data-l="none" class="on">Normal</button><button data-l="nvg">NVG</button><button data-l="flir">FLIR</button><button data-l="crt">CRT</button><button data-l="anime">Anime</button><button data-l="noir">Noir</button><button data-l="snow">Kar</button>
+        <button data-l="none" class="on">Sinematik</button><button data-l="nvg">NVG</button><button data-l="flir">FLIR</button><button data-l="crt">CRT</button><button data-l="anime">Anime</button><button data-l="noir">Noir</button><button data-l="snow">Kar</button>
       </div>
     </section>
     <section class="feeds">
@@ -184,6 +186,33 @@
     <video id="media-video" controls playsinline autoplay></video>
   </div>
   <div id="ticker" hidden><span class="tlabel">SON DAKİKA</span><div class="tview"><div id="ticker-track"></div></div></div>
+
+  <div id="token-modal" hidden role="dialog" aria-modal="true" aria-labelledby="token-modal-title">
+    <div class="tm-card">
+      <div class="tm-head">
+        <span id="token-modal-title">FOTOGERÇEKÇİ 3D ŞEHİRLER · ANAHTAR AYARI</span>
+        <button type="button" id="token-close" title="Kapat">×</button>
+      </div>
+      <p class="tm-desc">
+        Ücretsiz bir <b>Cesium ion</b> erişim anahtarı (veya Google Maps Map Tiles anahtarı) eklediğinizde
+        İstanbul dahil tüm dünya şehirleri anında <b>Google Photorealistic 3D Tiles</b> ve
+        <b>Cesium World Terrain</b> ile fotogerçekçi 3D olarak yüklenir. Anahtar yalnızca tarayıcınızda (localStorage) saklanır.
+      </p>
+      <a class="tm-link" href="https://ion.cesium.com/tokens" target="_blank" rel="noopener">↗ Ücretsiz Cesium ion Token Al (ion.cesium.com)</a>
+      <label class="tm-field">
+        <span>Cesium ion Access Token (önerilen)</span>
+        <input type="text" id="tm-ion" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." autocomplete="off" spellcheck="false" />
+      </label>
+      <label class="tm-field">
+        <span>Google Maps API Key (opsiyonel)</span>
+        <input type="text" id="tm-google" placeholder="AIzaSy..." autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="tm-actions">
+        <button type="button" id="tm-save" class="tm-primary">KAYDET VE AKTİFLEŞTİR</button>
+        <button type="button" id="tm-clear" class="tm-ghost">TEMİZLE</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="/src/main.js"></script>
 </body>
