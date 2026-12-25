@@ -719,6 +719,7 @@ export function initCameraWall(ctx, camerasApi) {
           </div>
           <div class="vw-tile-acts">
             <button type="button" class="vw-icon-btn vw-act-fly" title="Haritada odaklan">🎯</button>
+            <button type="button" class="vw-icon-btn vw-act-pip" title="Sürüklenebilir PiP Aç">📌</button>
             <button type="button" class="vw-icon-btn vw-act-swap" title="Başka kamerayla değiştir">↻</button>
             <button type="button" class="vw-icon-btn vw-act-pop" title="Büyük oynatıcıda aç">⤢</button>
             <button type="button" class="vw-icon-btn vw-act-rm" title="Slottan kaldır">✕</button>
@@ -743,6 +744,10 @@ export function initCameraWall(ctx, camerasApi) {
       tile.querySelector('.vw-swap-broken').onclick = swapSlot;
       tile.querySelector('.vw-act-swap').onclick = swapSlot;
       tile.querySelector('.vw-act-fly').onclick = () => flyToCamera(cam);
+      tile.querySelector('.vw-act-pip').onclick = () => {
+        closeWall();
+        if (ctx.extras?.visionPip?.openPip) ctx.extras.visionPip.openPip(cam);
+      };
       tile.querySelector('.vw-act-pop').onclick = () => {
         if (cam.stream && ctx.extras?.play) {
           ctx.extras.play(cam.stream, cam.name);
@@ -826,6 +831,7 @@ export function initCameraWall(ctx, camerasApi) {
             <button type="button" class="vw-btn active" data-preset="mixed">⚡ Karışık</button>
           </div>
           <button type="button" class="vw-btn vw-health-btn" title="Derin HLS segment sağlık kontrolü yap ve kırıkları ayıkla">🩺 Sağlık Taraması</button>
+          <button type="button" class="vw-btn vw-open-dir" title="Ülke/Şehir Filtreli CCTV Rehberi">🌐 Rehber</button>
           <button type="button" class="vw-btn close-btn" title="Kapat (ESC)">✕ Kapat</button>
         </div>
       </div>
@@ -837,6 +843,13 @@ export function initCameraWall(ctx, camerasApi) {
     `;
 
     overlay.querySelector('.close-btn').onclick = closeWall;
+    const dirBtn = overlay.querySelector('.vw-open-dir');
+    if (dirBtn) {
+      dirBtn.onclick = () => {
+        closeWall();
+        if (ctx.extras?.visionDirectory?.openDirectory) ctx.extras.visionDirectory.openDirectory();
+      };
+    }
     overlay.querySelector('.vw-health-btn').onclick = runHealthCleanup;
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeWall();

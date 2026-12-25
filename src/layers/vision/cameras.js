@@ -13,7 +13,69 @@ export function registerCamerasLayer(ctx, registry) {
   let pts = null;
   let activeHls = null;
   let snapTimer = null;
-  let lastMeta = { hls: 0, austin: 0, london: 0, finland: 0 };
+  let lastMeta = { hls: 0, austin: 0, london: 0, finland: 0, nyc: 0, singapore: 0 };
+  let reticleLines = null;
+
+  function clearReticle() {
+    if (reticleLines) {
+      try { scene.primitives.remove(reticleLines); } catch { /* ignore */ }
+      reticleLines = null;
+      requestRender();
+    }
+  }
+
+  function showReticle(c) {
+    clearReticle();
+    if (!c || !Number.isFinite(Number(c.lat)) || !Number.isFinite(Number(c.lon))) return;
+    const lat = Number(c.lat);
+    const lon = Number(c.lon);
+    const col = Cesium.Color.fromCssColorString(c.kind === 'hls' ? '#00ffaa' : '#00f0ff');
+    const colSoft = col.withAlpha(0.75);
+    const lines = scene.primitives.add(new Cesium.PolylineCollection());
+    const ringPts = [];
+    const rDegLat = 0.0022; // ~240 m tactical ground FOV circle
+    const rDegLon = rDegLat / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      ringPts.push(pos(lat + Math.sin(a) * rDegLat, lon + Math.cos(a) * rDegLon, 25));
+    }
+    lines.add({
+      positions: ringPts,
+      width: 2,
+      material: Cesium.Material.fromType('Color', { color: colSoft }),
+    });
+    // Crosshair ticks around the camera ground position
+    const inner = 0.55;
+    const outer = 1.35;
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (const [dx, dy] of dirs) {
+      lines.add({
+        positions: [
+          pos(lat + dy * rDegLat * inner, lon + dx * rDegLon * inner, 25),
+          pos(lat + dy * rDegLat * outer, lon + dx * rDegLon * outer, 25),
+        ],
+        width: 2,
+        material: Cesium.Material.fromType('Color', { color: col }),
+      });
+    }
+    reticleLines = lines;
+    requestRender();
+  }
+
+  function flyToCamera(c) {
+    if (!c || !Number.isFinite(Number(c.lat)) || !Number.isFinite(Number(c.lon))) return;
+    if (!entry.enabled) {
+      entry.enable().catch(() => {});
+    }
+    showReticle(c);
+    try {
+      ctx.viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(Number(c.lon), Number(c.lat), 1800),
+        orientation: { heading: 0, pitch: Cesium.Math.toRadians(-52), roll: 0 },
+        duration: 1.3,
+      });
+    } catch { /* ignore */ }
+  }
 
   function pos(lat, lon, alt = 45) {
     return Cesium.Cartesian3.fromDegrees(lon, lat, alt);
@@ -149,6 +211,8 @@ export function registerCamerasLayer(ctx, registry) {
 
     const hlsCol = Cesium.Color.fromCssColorString('#00ffaa');
     const euroSnapCol = Cesium.Color.fromCssColorString('#00e5ff');
+    const nycCol = Cesium.Color.fromCssColorString('#ffaa00');
+    const sgCol = Cesium.Color.fromCssColorString('#38bdf8');
     const austinCol = Cesium.Color.fromCssColorString('#ff4de6');
     const white = Cesium.Color.WHITE;
     const black = Cesium.Color.BLACK;
@@ -157,10 +221,12 @@ export function registerCamerasLayer(ctx, registry) {
       if (!Number.isFinite(c.lat) || !Number.isFinite(c.lon)) continue;
       const isHls = c.kind === 'hls' && !!c.stream;
       const isEuroSnap = c.id.startsWith('tfl-') || c.id.startsWith('fi-');
+      const isNyc = c.id.startsWith('nyc-');
+      const isSg = c.id.startsWith('sg-');
       pts.add({
         position: pos(c.lat, c.lon, 45),
         pixelSize: isHls ? 8 : 6,
-        color: isHls ? hlsCol : (isEuroSnap ? euroSnapCol : austinCol),
+        color: isHls ? hlsCol : (isNyc ? nycCol : (isSg ? sgCol : (isEuroSnap ? euroSnapCol : austinCol))),
         outlineColor: isHls ? white : black,
         outlineWidth: isHls ? 2 : 1,
         id: { kind: 'vision-cam', key: c.id },
@@ -184,8 +250,10 @@ export function registerCamerasLayer(ctx, registry) {
       };
       entry.setCount(camsById.size);
       const parts = [`${fmt(lastMeta.hls || 0)} HLS`];
+      if (lastMeta.nyc) parts.push(`${fmt(lastMeta.nyc)} NYC`);
       if (lastMeta.london) parts.push(`${fmt(lastMeta.london)} Londra`);
       if (lastMeta.finland) parts.push(`${fmt(lastMeta.finland)} Finlandiya`);
+      if (lastMeta.singapore) parts.push(`${fmt(lastMeta.singapore)} Singapur`);
       if (lastMeta.austin) parts.push(`${fmt(lastMeta.austin)} Austin`);
       entry.setStatus(
         'ok',
@@ -205,7 +273,7 @@ export function registerCamerasLayer(ctx, registry) {
     name: 'Doğrulanmış Canlı Kameralar',
     category: 'camera',
     color: '#00ffaa',
-    sourceBadge: 'HLS · Londra TfL · Finlandiya · Austin',
+    sourceBadge: 'HLS · NYC DOT · Londra · Finlandiya · Singapur · Austin',
     reliabilityLabel: RELIABILITY.LIVE,
     defaultOn: false,
     mobileDefault: false,
@@ -226,6 +294,7 @@ export function registerCamerasLayer(ctx, registry) {
         pts.show = false;
         requestRender();
       }
+      clearReticle();
       cleanupPlayer();
     },
 
@@ -270,16 +339,20 @@ export function registerCamerasLayer(ctx, registry) {
       const isHls = c.kind === 'hls' && !!c.stream;
       const bust = (u) => u + (u.includes('?') ? '&' : '?') + 't=' + Math.floor(Date.now() / 15000);
 
+      showReticle(c);
+      const pipBtnHtml = '<button id="vision-cam-open-pip" class="cam-live" style="margin-top:6px;background:rgba(0,240,255,.14);border-color:rgba(0,240,255,.45);color:#00f0ff">📌 PiP PENCERESİNDE AÇ (SÜRÜKLENEBİLİR)</button>';
       const wallBtnHtml = '<button id="vision-cam-add-wall" class="cam-live" style="margin-top:6px;background:rgba(0,255,170,.14);border-color:rgba(0,255,170,.45);color:#00ffaa">🧱 DUVARA EKLE (2×2 / 3×3)</button>';
       const html = isHls
         ? `<div style="margin:0 0 8px">
             <video id="vision-cam-video" class="cam-img" controls playsinline autoplay muted style="min-height:150px;max-height:210px;background:#000"></video>
             <div id="vision-cam-status" style="font-size:10px;color:#00ffaa;margin:-4px 0 6px;letter-spacing:.08em">HLS akışı bağlanıyor…</div>
             <button id="vision-cam-popout" class="cam-live">▶ BÜYÜK OYNATICIDA AÇ</button>
+            ${pipBtnHtml}
             ${wallBtnHtml}
           </div>`
         : `<div style="margin:0 0 8px">
             <img id="vision-cam-img" class="cam-img" alt="Canlı trafik kamerası" referrerpolicy="no-referrer" src="${escapeHtml(bust(c.image))}" />
+            ${pipBtnHtml}
             ${wallBtnHtml}
           </div>`;
 
@@ -301,6 +374,14 @@ export function registerCamerasLayer(ctx, registry) {
         rows,
         html,
         after() {
+          const pipBtn = $('vision-cam-open-pip');
+          if (pipBtn) {
+            pipBtn.onclick = () => {
+              if (ctx.extras?.visionPip?.openPip) {
+                ctx.extras.visionPip.openPip(c);
+              }
+            };
+          }
           const addBtn = $('vision-cam-add-wall');
           if (addBtn) {
             addBtn.onclick = () => {
@@ -341,14 +422,21 @@ export function registerCamerasLayer(ctx, registry) {
     },
 
     onDeselect() {
+      clearReticle();
       cleanupPlayer();
     },
   });
 
-  return {
+  const api = {
     entry,
     getCameras() {
       return [...camsById.values()];
     },
+    flyToCamera,
+    showReticle,
+    clearReticle,
   };
+  ctx.extras = ctx.extras || {};
+  ctx.extras.visionCameras = api;
+  return api;
 }

@@ -52,6 +52,12 @@ function sourceShortBadge(cam) {
   if (cam.kind === 'ibb' || id.startsWith('ibb-') || src.includes('ibb') || src.includes('İbb')) {
     return { label: 'İBB', cls: 'ibb' };
   }
+  if (id.startsWith('nyc-') || src.includes('nyc')) {
+    return { label: 'NYC DOT', cls: 'nc-src-tfl' };
+  }
+  if (id.startsWith('sg-') || src.includes('singapore') || src.includes('lta')) {
+    return { label: 'SİNGAPUR LTA', cls: 'nc-src-fi' };
+  }
   if (id.startsWith('tfl-') || src.includes('tfl') || src.includes('london')) {
     return { label: 'TfL', cls: '' };
   }
@@ -576,6 +582,7 @@ export function initNearbyCctv(ctx) {
         '<span class="nc-rec-dot" aria-hidden="true"></span>' +
         '<span class="nc-title">CANLI CCTV · YAKIN ÇEKİM</span>' +
         '<span class="nc-clock-head"></span>' +
+        '<button type="button" class="nc-hbtn nc-dir" title="Ülke/Şehir Filtreli CCTV Rehberi">🌐</button>' +
         '<button type="button" class="nc-hbtn nc-auto auto-on" title="Yaklaştırınca otomatik aç/kapat">OTO</button>' +
         '<button type="button" class="nc-hbtn nc-pin" title="Sabitle (uzaklaşınca kapanmasın)">📌</button>' +
         '<button type="button" class="nc-hbtn nc-min" title="Daralt / Genişlet">▾</button>' +
@@ -593,6 +600,9 @@ export function initNearbyCctv(ctx) {
       state.pinned = !state.pinned;
       e.currentTarget.classList.toggle('on', state.pinned);
       toast(state.pinned ? 'Canlı CCTV şeridi sabitlendi' : 'Sabitleme kaldırıldı');
+    };
+    dock.querySelector('.nc-dir').onclick = () => {
+      if (ctx.extras?.visionDirectory?.openDirectory) ctx.extras.visionDirectory.openDirectory();
     };
     dock.querySelector('.nc-auto').onclick = () => setAutoOpen(!state.autoOpen);
     dock.querySelector('.nc-min').onclick = (e) => {
@@ -745,13 +755,18 @@ export function initNearbyCctv(ctx) {
         '</div>' +
         '<div class="nc-actions">' +
           '<button type="button" class="nc-act nc-act-focus" title="Kameraya Odaklan">🎯</button>' +
+          '<button type="button" class="nc-act nc-act-pip" title="Sürüklenebilir PiP Aç">📌</button>' +
           '<button type="button" class="nc-act nc-act-wall" title="Kamera Duvarına Ekle">🧱</button>' +
           '<button type="button" class="nc-act nc-act-fs" title="Tam Ekran">⤢</button>' +
         '</div>' +
       '</div>';
 
     card.querySelector('.nc-act-focus').onclick = () => {
-      flyToLocation(cam.lat, cam.lon, 1800);
+      if (ctx.extras?.visionCameras?.flyToCamera) ctx.extras.visionCameras.flyToCamera(cam);
+      else flyToLocation(cam.lat, cam.lon, 1800);
+    };
+    card.querySelector('.nc-act-pip').onclick = () => {
+      if (ctx.extras?.visionPip?.openPip) ctx.extras.visionPip.openPip(cam);
     };
     card.querySelector('.nc-act-wall').onclick = () => {
       if (ctx.extras?.visionWall?.addCameraToWall) {

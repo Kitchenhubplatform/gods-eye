@@ -11,6 +11,8 @@ import { readBridge, BRIDGE_SOURCE } from './_bridge.js';
 const AUSTIN_API = 'https://data.austintexas.gov/resource/b4k4-adkb.json';
 const TFL_JAMCAM_API = 'https://api.tfl.gov.uk/Place/Type/JamCam';
 const FINLAND_WCAM_API = 'https://tie.digitraffic.fi/api/weathercam/v1/stations';
+const NYC_DOT_API = 'https://webcams.nyctmc.org/api/cameras';
+const SINGAPORE_LTA_API = 'https://api.data.gov.sg/v1/transport/traffic-images';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const HEALTH_TTL_MS = 3 * 60 * 1000;
 
@@ -89,6 +91,8 @@ const AUSTIN_FALLBACK_SEED = [
 let austinCache = { data: null, fetchedAt: 0 };
 let londonCache = { data: null, fetchedAt: 0 };
 let finlandCache = { data: null, fetchedAt: 0 };
+let nycCache = { data: null, fetchedAt: 0 };
+let singaporeCache = { data: null, fetchedAt: 0 };
 let hlsHealthCache = { checkedAt: 0, results: new Map() };
 
 function resolveUrl(base, rel) {
@@ -351,6 +355,95 @@ async function fetchFinlandWeatherCams(limit = 60) {
   return { cameras: [], live: false, cached: false };
 }
 
+
+async function fetchNycDotCameras(limit = 80) {
+  const now = Date.now();
+  if (nycCache.data && now - nycCache.fetchedAt < CACHE_TTL_MS) {
+    return { cameras: nycCache.data.slice(0, limit), live: true, cached: true };
+  }
+  try {
+    const r = await fetchWithTimeout(NYC_DOT_API, 8500);
+    if (!r.ok) throw new Error(`NYC DOT HTTP ${r.status}`);
+    const rows = await r.json();
+    const parsed = [];
+    const midtownLat = 40.7580;
+    const midtownLon = -73.9855;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const online = row?.isOnline === true || row?.isOnline === 'true';
+      const lat = Number(row?.latitude);
+      const lon = Number(row?.longitude);
+      const img = row?.imageUrl;
+      if (!online || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      if (typeof img !== 'string' || !img.startsWith('https://webcams.nyctmc.org/')) continue;
+      const area = String(row.area || 'New York').trim();
+      parsed.push({
+        id: `nyc-${String(row.id || parsed.length).replace(/[^a-zA-Z0-9._-]/g, '')}`,
+        name: `NYC (${area}) · ${String(row.name || 'TMC Kamera').trim()}`,
+        city: 'New York',
+        country: 'ABD',
+        lat,
+        lon,
+        image: img,
+        kind: 'snapshot',
+        source: 'NYC DOT Traffic',
+        sourceUrl: 'https://webcams.nyctmc.org/',
+        _dist: Math.hypot(lat - midtownLat, lon - midtownLon),
+      });
+    }
+    parsed.sort((a, b) => a._dist - b._dist);
+    const clean = parsed.map(({ _dist, ...rest }) => rest);
+    if (clean.length > 0) {
+      nycCache = { data: clean, fetchedAt: now };
+      return { cameras: clean.slice(0, limit), live: true, cached: false };
+    }
+  } catch { /* fallback to stale cache */ }
+  if (nycCache.data?.length) {
+    return { cameras: nycCache.data.slice(0, limit), live: false, cached: true };
+  }
+  return { cameras: [], live: false, cached: false };
+}
+
+async function fetchSingaporeLtaCameras(limit = 60) {
+  const now = Date.now();
+  if (singaporeCache.data && now - singaporeCache.fetchedAt < 3 * 60 * 1000) {
+    return { cameras: singaporeCache.data.slice(0, limit), live: true, cached: true };
+  }
+  try {
+    const r = await fetchWithTimeout(SINGAPORE_LTA_API, 8000);
+    if (!r.ok) throw new Error(`Singapore LTA HTTP ${r.status}`);
+    const j = await r.json();
+    const cams = j?.items?.[0]?.cameras;
+    const parsed = [];
+    for (const row of Array.isArray(cams) ? cams : []) {
+      const lat = Number(row?.location?.latitude);
+      const lon = Number(row?.location?.longitude);
+      const img = row?.image;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      if (typeof img !== 'string' || !img.startsWith('https://')) continue;
+      parsed.push({
+        id: `sg-${String(row.camera_id || parsed.length).replace(/[^a-zA-Z0-9._-]/g, '')}`,
+        name: `Singapur · LTA Kamera #${row.camera_id || parsed.length}`,
+        city: 'Singapur',
+        country: 'Singapur',
+        lat,
+        lon,
+        image: img,
+        kind: 'snapshot',
+        source: 'Singapore LTA Open Data',
+        sourceUrl: 'https://data.gov.sg/datasets/d_e2d29972c46927d9c09d6e3550a8858b/view',
+      });
+    }
+    if (parsed.length > 0) {
+      singaporeCache = { data: parsed, fetchedAt: now };
+      return { cameras: parsed.slice(0, limit), live: true, cached: false };
+    }
+  } catch { /* fallback to stale cache */ }
+  if (singaporeCache.data?.length) {
+    return { cameras: singaporeCache.data.slice(0, limit), live: false, cached: true };
+  }
+  return { cameras: [], live: false, cached: false };
+}
+
 // ───────────────────────── Nearby mode: ?lat=&lon=&radius=<km> ─────────────────────────
 // Returns verified live cameras sorted by distance from (lat, lon), official İBB traffic-camera
 // locations (İstanbul) and real OpenStreetMap man_made=surveillance nodes around (lat, lon).
@@ -569,14 +662,18 @@ async function handleNearby(req, res, params, lat, lon) {
   const londonArea = haversineKm(lat, lon, 51.509, -0.128) < radius + 80;
   const austinArea = haversineKm(lat, lon, 30.2672, -97.7431) < radius + 180;
   const finlandArea = lat > 59.5 && lat < 70.5 && lon > 19.5 && lon < 32.0;
+  const nycArea = haversineKm(lat, lon, 40.7580, -73.9855) < radius + 80;
+  const singaporeArea = haversineKm(lat, lon, 1.3521, 103.8198) < radius + 60;
 
-  const [austin, london, finland] = await Promise.all([
+  const [austin, london, finland, nyc, singapore] = await Promise.all([
     austinArea ? fetchAustinCameras(500) : Promise.resolve({ cameras: [], live: false }),
     londonArea ? fetchLondonJamCams(300) : Promise.resolve({ cameras: [], live: false }),
     finlandArea ? fetchFinlandWeatherCams(200) : Promise.resolve({ cameras: [], live: false }),
+    nycArea ? fetchNycDotCameras(250) : Promise.resolve({ cameras: [], live: false }),
+    singaporeArea ? fetchSingaporeLtaCameras(100) : Promise.resolve({ cameras: [], live: false }),
   ]);
 
-  let live = [...ALLEYSONME_VERIFIED_HLS, ...CALTRANS_VERIFIED_HLS, ...austin.cameras, ...london.cameras, ...finland.cameras];
+  let live = [...ALLEYSONME_VERIFIED_HLS, ...CALTRANS_VERIFIED_HLS, ...austin.cameras, ...london.cameras, ...finland.cameras, ...nyc.cameras, ...singapore.cameras];
 
   const nearCal = live.some((c) => c.id.startsWith('cal-') && haversineKm(lat, lon, c.lat, c.lon) < radius + 400)
     || (lat > 32 && lat < 42.2 && lon > -124.6 && lon < -114);
@@ -630,7 +727,7 @@ async function handleNearby(req, res, params, lat, lon) {
         OSM: 'OSM KAMERA',
       },
       sources: {
-        live: { austinLive: austin.live, londonLive: london.live, finlandLive: finland.live },
+        live: { austinLive: austin.live, londonLive: london.live, finlandLive: finland.live, nycLive: nyc.live, singaporeLive: singapore.live },
         ibb: istanbulArea
           ? { ok: ibb.ok, total: (ibb.cameras || []).length, error: ibb.error || null, videoHostReachable: probe.ok, videoHostDetail: probe.detail, bridgeSource: ibb.bridge ? BRIDGE_SOURCE : null, bridgeUpdatedAt: ibb.bridgeUpdatedAt || null }
           : { skipped: true },
@@ -708,13 +805,15 @@ export default async function handler(req, res) {
     };
   }
 
-  const [austin, london, finland] = await Promise.all([
-    source === 'all' || source === 'austin' ? fetchAustinCameras(Math.min(limit, 160)) : Promise.resolve({ cameras: [], live: false, cached: false }),
-    source === 'all' || source === 'london' || source === 'tfl' ? fetchLondonJamCams(Math.min(limit, 100)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+  const [austin, london, finland, nyc, singapore] = await Promise.all([
+    source === 'all' || source === 'austin' ? fetchAustinCameras(Math.min(limit, 120)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+    source === 'all' || source === 'london' || source === 'tfl' ? fetchLondonJamCams(Math.min(limit, 90)) : Promise.resolve({ cameras: [], live: false, cached: false }),
     source === 'all' || source === 'finland' || source === 'digitraffic' ? fetchFinlandWeatherCams(Math.min(limit, 60)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+    source === 'all' || source === 'nyc' || source === 'nycdot' ? fetchNycDotCameras(Math.min(limit, 90)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+    source === 'all' || source === 'singapore' || source === 'lta' ? fetchSingaporeLtaCameras(Math.min(limit, 60)) : Promise.resolve({ cameras: [], live: false, cached: false }),
   ]);
 
-  const cameras = [...hlsCams, ...london.cameras, ...finland.cameras, ...austin.cameras];
+  const cameras = [...hlsCams, ...nyc.cameras, ...london.cameras, ...finland.cameras, ...singapore.cameras, ...austin.cameras];
   send(
     res,
     200,
@@ -727,14 +826,18 @@ export default async function handler(req, res) {
         hls: hlsCams.length,
         alleysonme: hlsCams.filter((c) => c.id.startsWith('al-')).length,
         caltrans: hlsCams.filter((c) => c.id.startsWith('cal-')).length,
+        nyc: nyc.cameras.length,
         london: london.cameras.length,
         finland: finland.cameras.length,
+        singapore: singapore.cameras.length,
         austin: austin.cameras.length,
         filteredBroken,
       },
       austinLive: austin.live,
       londonLive: london.live,
       finlandLive: finland.live,
+      nycLive: nyc.live,
+      singaporeLive: singapore.live,
       healthChecked: doHealth,
       healthSummary,
       cameras,
