@@ -449,7 +449,7 @@ async function probeIbbVideoHost() {
   const now = Date.now();
   if (ibbHostProbe.ok !== null && now - ibbHostProbe.checkedAt < NEARBY_TTL_MS) return ibbHostProbe;
   try {
-    const r = await fetchWithTimeout('https://hls.ibb.gov.tr/tkm4/hls/3.stream/playlist.m3u8', 4000);
+    const r = await fetchWithTimeout('https://hls.ibb.gov.tr/tkm4/hls/3.stream/playlist.m3u8', 2500);
     const txt = r.ok ? await r.text() : '';
     ibbHostProbe.ok = r.ok && txt.includes('#EXTM3U');
     ibbHostProbe.detail = `HTTP ${r.status}`;
@@ -567,10 +567,11 @@ async function handleNearby(req, res, params, lat, lon) {
   const wantOsm = params.get('osm') !== '0';
   const istanbulArea = inBbox(lat, lon, IBB_BBOX) || haversineKm(lat, lon, 41.01, 28.98) < radius + 60;
   const londonArea = haversineKm(lat, lon, 51.509, -0.128) < radius + 80;
+  const austinArea = haversineKm(lat, lon, 30.2672, -97.7431) < radius + 180;
   const finlandArea = lat > 59.5 && lat < 70.5 && lon > 19.5 && lon < 32.0;
 
   const [austin, london, finland] = await Promise.all([
-    fetchAustinCameras(500),
+    austinArea ? fetchAustinCameras(500) : Promise.resolve({ cameras: [], live: false }),
     londonArea ? fetchLondonJamCams(300) : Promise.resolve({ cameras: [], live: false }),
     finlandArea ? fetchFinlandWeatherCams(200) : Promise.resolve({ cameras: [], live: false }),
   ]);
