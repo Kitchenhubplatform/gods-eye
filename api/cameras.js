@@ -4,6 +4,8 @@
 // - TfL London JamCams (official London live traffic cameras)
 // - Finland Digitraffic Weathercam (official Finnish road/city cameras)
 // - İBB İstanbul Traffic Cameras (via TR-IP Supabase bridge osint_live_cache, with direct fallback)
+// - Hong Kong Transport Department traffic snapshots (DATA.GOV.HK open data, keyless, CORS *)
+// - NZTA New Zealand traffic cameras (trafficnz.info open XML + JPEG, keyless)
 // Strict policy: public cameras only — no face recognition, no license plate reading, no person tracking.
 import { send, query, fetchWithTimeout } from './_util.js';
 import { readBridge, BRIDGE_SOURCE } from './_bridge.js';
@@ -13,6 +15,8 @@ const TFL_JAMCAM_API = 'https://api.tfl.gov.uk/Place/Type/JamCam';
 const FINLAND_WCAM_API = 'https://tie.digitraffic.fi/api/weathercam/v1/stations';
 const NYC_DOT_API = 'https://webcams.nyctmc.org/api/cameras';
 const SINGAPORE_LTA_API = 'https://api.data.gov.sg/v1/transport/traffic-images';
+const HONGKONG_TD_LIST = 'https://static.data.gov.hk/td/traffic-snapshot-images/code/Traffic_Camera_Locations_En.xml';
+const NZTA_CAMERAS_API = 'https://www.trafficnz.info/service/traffic/rest/4/cameras/all';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const HEALTH_TTL_MS = 3 * 60 * 1000;
 
@@ -94,6 +98,8 @@ let finlandCache = { data: null, fetchedAt: 0 };
 let nycCache = { data: null, fetchedAt: 0 };
 let singaporeCache = { data: null, fetchedAt: 0 };
 let hlsHealthCache = { checkedAt: 0, results: new Map() };
+let hongkongCache = { data: null, fetchedAt: 0 };
+let nztaCache = { data: null, fetchedAt: 0 };
 
 function resolveUrl(base, rel) {
   try { return new URL(rel, base).href; } catch { return null; }
@@ -440,6 +446,126 @@ async function fetchSingaporeLtaCameras(limit = 60) {
   } catch { /* fallback to stale cache */ }
   if (singaporeCache.data?.length) {
     return { cameras: singaporeCache.data.slice(0, limit), live: false, cached: true };
+  }
+  return { cameras: [], live: false, cached: false };
+}
+
+
+function xmlText(block, tag) {
+  const m = block.match(new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>'));
+  if (!m) return '';
+  return m[1]
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+// Hong Kong Transport Department — official open traffic snapshot list (lat/lon + JPEG URL).
+async function fetchHongKongTdCameras(limit = 60) {
+  const now = Date.now();
+  if (hongkongCache.data && now - hongkongCache.fetchedAt < CACHE_TTL_MS) {
+    return { cameras: hongkongCache.data.slice(0, limit), live: true, cached: true };
+  }
+  try {
+    const r = await fetchWithTimeout(HONGKONG_TD_LIST, 9000);
+    if (!r.ok) throw new Error(`HK TD HTTP ${r.status}`);
+    const xml = await r.text();
+    const blocks = xml.match(/<image>[\s\S]*?<\/image>/g) || [];
+    const seen = new Set();
+    const byRegion = new Map();
+    for (const b of blocks) {
+      const key = xmlText(b, 'key');
+      const url = xmlText(b, 'url');
+      const lat = Number(xmlText(b, 'latitude'));
+      const lon = Number(xmlText(b, 'longitude'));
+      if (!key || seen.has(key)) continue;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+      if (!url.startsWith('https://tdcctv.data.one.gov.hk/')) continue;
+      seen.add(key);
+      const region = xmlText(b, 'region') || 'Hong Kong';
+      const desc = xmlText(b, 'description').replace(/\s*\[[^\]]*\]\s*$/, '').trim();
+      const cam = {
+        id: `hk-${key.replace(/[^a-zA-Z0-9._-]/g, '')}`,
+        name: `Hong Kong · ${desc || key}`,
+        city: 'Hong Kong',
+        country: 'Hong Kong',
+        region,
+        district: xmlText(b, 'district') || undefined,
+        lat,
+        lon,
+        image: url,
+        kind: 'snapshot',
+        source: 'Hong Kong Transport Department',
+        sourceUrl: 'https://data.gov.hk/en-data/dataset/hk-td-tis_2-traffic-snapshot-images',
+      };
+      if (!byRegion.has(region)) byRegion.set(region, []);
+      byRegion.get(region).push(cam);
+    }
+    // Round-robin across regions (HK Island / Kowloon / New Territories) for geographic spread.
+    const parsed = [];
+    const lists = [...byRegion.values()];
+    const maxLen = Math.max(0, ...lists.map((l) => l.length));
+    for (let i = 0; i < maxLen; i++) for (const l of lists) if (l[i]) parsed.push(l[i]);
+    if (parsed.length > 0) {
+      hongkongCache = { data: parsed, fetchedAt: now };
+      return { cameras: parsed.slice(0, limit), live: true, cached: false };
+    }
+  } catch { /* fallback to stale cache */ }
+  if (hongkongCache.data?.length) {
+    return { cameras: hongkongCache.data.slice(0, limit), live: false, cached: true };
+  }
+  return { cameras: [], live: false, cached: false };
+}
+
+// NZTA (Waka Kotahi) traffic cameras — public XML catalogue; offline / maintenance cameras are dropped.
+async function fetchNztaCameras(limit = 60) {
+  const now = Date.now();
+  if (nztaCache.data && now - nztaCache.fetchedAt < CACHE_TTL_MS) {
+    return { cameras: nztaCache.data.slice(0, limit), live: true, cached: true };
+  }
+  try {
+    const r = await fetchWithTimeout(NZTA_CAMERAS_API, 9000);
+    if (!r.ok) throw new Error(`NZTA HTTP ${r.status}`);
+    const xml = await r.text();
+    const blocks = xml.match(/<camera>[\s\S]*?<\/camera>/g) || [];
+    const parsed = [];
+    const seen = new Set();
+    for (const b of blocks) {
+      // The camera's own <id> is the first <id> in the block (journey also has an <id>).
+      const id = xmlText(b, 'id');
+      const lat = Number(xmlText(b, 'latitude'));
+      const lon = Number(xmlText(b, 'longitude'));
+      if (!/^\d+$/.test(id) || seen.has(id)) continue;
+      if (xmlText(b, 'offline') === 'true' || xmlText(b, 'underMaintenance') === 'true') continue;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !lat || !lon) continue;
+      seen.add(id);
+      const regionM = b.match(/<region>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/region>/);
+      const region = regionM ? regionM[1].trim() : '';
+      const nm = xmlText(b, 'description') || xmlText(b, 'name') || `Kamera ${id}`;
+      parsed.push({
+        id: `nz-${id}`,
+        name: `Yeni Zelanda · ${nm}`,
+        city: region || 'Yeni Zelanda',
+        country: 'Yeni Zelanda',
+        lat,
+        lon,
+        image: `https://www.trafficnz.info/camera/${id}.jpg`,
+        kind: 'snapshot',
+        source: 'NZTA Traffic Cameras',
+        sourceUrl: 'https://www.journeys.nzta.govt.nz/traffic',
+      });
+    }
+    if (parsed.length > 0) {
+      nztaCache = { data: parsed, fetchedAt: now };
+      return { cameras: parsed.slice(0, limit), live: true, cached: false };
+    }
+  } catch { /* fallback to stale cache */ }
+  if (nztaCache.data?.length) {
+    return { cameras: nztaCache.data.slice(0, limit), live: false, cached: true };
   }
   return { cameras: [], live: false, cached: false };
 }
@@ -805,15 +931,61 @@ export default async function handler(req, res) {
     };
   }
 
-  const [austin, london, finland, nyc, singapore] = await Promise.all([
+  const wantMeta = source === 'all';
+  const [austin, london, finland, nyc, singapore, hongkong, nzta, ibbMeta] = await Promise.all([
     source === 'all' || source === 'austin' ? fetchAustinCameras(Math.min(limit, 120)) : Promise.resolve({ cameras: [], live: false, cached: false }),
     source === 'all' || source === 'london' || source === 'tfl' ? fetchLondonJamCams(Math.min(limit, 90)) : Promise.resolve({ cameras: [], live: false, cached: false }),
     source === 'all' || source === 'finland' || source === 'digitraffic' ? fetchFinlandWeatherCams(Math.min(limit, 60)) : Promise.resolve({ cameras: [], live: false, cached: false }),
     source === 'all' || source === 'nyc' || source === 'nycdot' ? fetchNycDotCameras(Math.min(limit, 90)) : Promise.resolve({ cameras: [], live: false, cached: false }),
     source === 'all' || source === 'singapore' || source === 'lta' ? fetchSingaporeLtaCameras(Math.min(limit, 60)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+    source === 'all' || source === 'hongkong' || source === 'hk' ? fetchHongKongTdCameras(Math.min(limit, 60)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+    source === 'all' || source === 'nz' || source === 'nzta' || source === 'newzealand' ? fetchNztaCameras(Math.min(limit, 60)) : Promise.resolve({ cameras: [], live: false, cached: false }),
+    // İBB catalogue size for aggregate meta only (bridge/direct; never blocks the response on failure)
+    wantMeta ? fetchIbbCamerasBridged().catch(() => ({ cameras: [], ok: false })) : Promise.resolve(null),
   ]);
 
-  const cameras = [...hlsCams, ...nyc.cameras, ...london.cameras, ...finland.cameras, ...singapore.cameras, ...austin.cameras];
+  const cameras = [...hlsCams, ...nyc.cameras, ...london.cameras, ...finland.cameras, ...singapore.cameras, ...hongkong.cameras, ...nzta.cameras, ...austin.cameras];
+
+  // Aggregate catalogue metadata (full cached catalogues, not the sliced response) for the Optical Network HUD.
+  let meta;
+  if (wantMeta) {
+    const full = (cache, fallback) => (Array.isArray(cache.data) && cache.data.length ? cache.data : fallback.cameras || []);
+    const groups = {
+      alleysonme: hlsCams.filter((c) => c.id.startsWith('al-')),
+      caltrans: hlsCams.filter((c) => c.id.startsWith('cal-')),
+      nyc: full(nycCache, nyc),
+      london: full(londonCache, london),
+      finland: full(finlandCache, finland),
+      singapore: full(singaporeCache, singapore),
+      hongkong: full(hongkongCache, hongkong),
+      nzta: full(nztaCache, nzta),
+      austin: full(austinCache, austin),
+      ibb: Array.isArray(ibbMeta?.cameras) ? ibbMeta.cameras : [],
+    };
+    const catalog = {};
+    const agencies = new Set();
+    const countries = new Set();
+    let totalCatalog = 0;
+    for (const [k, list] of Object.entries(groups)) {
+      catalog[k] = list.length;
+      totalCatalog += list.length;
+      for (const c of list) {
+        if (c.source) agencies.add(c.source);
+        if (c.country) countries.add(c.country);
+      }
+    }
+    meta = {
+      totalCatalog,
+      agencies: agencies.size,
+      countries: countries.size,
+      agencyList: [...agencies].sort(),
+      countryList: [...countries].sort(),
+      catalog,
+      ibbIncluded: groups.ibb.length > 0,
+      returned: cameras.length,
+      note: 'totalCatalog = doğrulanmış açık kamera kataloglarının tam boyutu (İBB dahil, erişilebilirse); counts.total = bu yanıtta dönen kamera sayısı',
+    };
+  }
   send(
     res,
     200,
@@ -831,6 +1003,8 @@ export default async function handler(req, res) {
         finland: finland.cameras.length,
         singapore: singapore.cameras.length,
         austin: austin.cameras.length,
+        hongkong: hongkong.cameras.length,
+        nzta: nzta.cameras.length,
         filteredBroken,
       },
       austinLive: austin.live,
@@ -838,6 +1012,9 @@ export default async function handler(req, res) {
       finlandLive: finland.live,
       nycLive: nyc.live,
       singaporeLive: singapore.live,
+      hongkongLive: hongkong.live,
+      nztaLive: nzta.live,
+      ...(meta ? { meta } : {}),
       healthChecked: doHealth,
       healthSummary,
       cameras,
