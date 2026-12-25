@@ -61,11 +61,9 @@ const CALTRANS_VERIFIED_HLS = [
   { id: 'cal-d1-eureka', name: 'US-101 · Eureka 5th & R St', city: 'Eureka, CA', country: 'ABD', lat: 40.8038, lon: -124.1534, stream: 'https://wzmedia.dot.ca.gov/D1/eureka_5th_r_320x240.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d3-hwy89', name: 'Hwy 89 · West River St (Truckee)', city: 'Truckee, CA', country: 'ABD', lat: 39.3147, lon: -120.2040, stream: 'https://wzmedia.dot.ca.gov/D3/89_West_River_St_PLA89_NB.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d3-sac50', name: 'Hwy 50 · Jefferson Blvd (Sacramento)', city: 'Sacramento, CA', country: 'ABD', lat: 38.5770, lon: -121.5252, stream: 'https://wzmedia.dot.ca.gov/D3/50_Jefferson_Blvd_YOL50_EB_2.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
-  { id: 'cal-d3-sac5', name: 'I-5 · Q St Offramp (Sacramento)', city: 'Sacramento, CA', country: 'ABD', lat: 38.5675, lon: -121.5111, stream: 'https://wzmedia.dot.ca.gov/D3/5_Q_St_Ofr_SAC5_NB_2.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d4-us101', name: 'US-101 · SR-116 (Bay Area North)', city: 'Cotati, CA', country: 'ABD', lat: 38.3316, lon: -122.7130, stream: 'https://wzmedia.dot.ca.gov/D4/S101_at_JCT_116.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d10-i5', name: 'I-5 NB · Charter Way (Stockton)', city: 'Stockton, CA', country: 'ABD', lat: 37.9355, lon: -121.2971, stream: 'https://wzmedia.dot.ca.gov/D10/SJ_NB5_SO_Charter.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d5-sr156', name: 'SR-156 · San Felipe Rd', city: 'Hollister, CA', country: 'ABD', lat: 36.9078, lon: -121.4036, stream: 'https://wzmedia.dot.ca.gov/D5/156atSanFelipeRd.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
-  { id: 'cal-d6-sr99', name: 'SR-99 · Hosking Ave (Bakersfield)', city: 'Bakersfield, CA', country: 'ABD', lat: 35.2814, lon: -119.0266, stream: 'https://wzmedia.dot.ca.gov/D6/99_Hosking_Ave.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d5-toro', name: 'US-101 · Toro Canyon Rd (Santa Barbara)', city: 'Santa Barbara, CA', country: 'ABD', lat: 34.4165, lon: -119.5699, stream: 'https://wzmedia.dot.ca.gov/D5/101atToroCanyonRd.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d7-i110', name: 'I-110 · Downtown LA Tunnels', city: 'Los Angeles, CA', country: 'ABD', lat: 34.0759, lon: -118.2310, stream: 'https://wzmedia.dot.ca.gov/D7/CCTV-192.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d7-sr1', name: 'SR-1 Pacific Coast Hwy · Bay Club Dr', city: 'Malibu / LA, CA', country: 'ABD', lat: 34.0395, lon: -118.5457, stream: 'https://wzmedia.dot.ca.gov/D7/CCTV-245.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
@@ -75,6 +73,8 @@ const CALTRANS_VERIFIED_HLS = [
 
 // Removed broken/404 cameras documented for audit transparency.
 export const FILTERED_BROKEN_CAMERAS = [
+  { id: 'cal-d3-sac5', name: 'I-5 · Q St Offramp (Sacramento)', reason: 'HLS timeout >7s (QA 2026-12-25)' },
+  { id: 'cal-d6-sr99', name: 'SR-99 · Hosking Ave (Bakersfield)', reason: 'HLS timeout >7s (QA 2026-12-25)' },
   { id: 'al-keywest-whitehead', name: 'Key West · Whitehead Street', reason: 'Manifest HTTP 404 (canlı sağlık kontrolünde ayıklandı)' },
 ];
 
@@ -91,7 +91,7 @@ const AUSTIN_FALLBACK_SEED = [
 let austinCache = { data: null, fetchedAt: 0 };
 let londonCache = { data: null, fetchedAt: 0 };
 let finlandCache = { data: null, fetchedAt: 0 };
-let nycCache = { data: null, fetchedAt: 0 };
+let nycCache = { data: null, fetchedAt: 0, downUntil: 0 };
 let singaporeCache = { data: null, fetchedAt: 0 };
 let hlsHealthCache = { checkedAt: 0, results: new Map() };
 
@@ -361,8 +361,11 @@ async function fetchNycDotCameras(limit = 80) {
   if (nycCache.data && now - nycCache.fetchedAt < CACHE_TTL_MS) {
     return { cameras: nycCache.data.slice(0, limit), live: true, cached: true };
   }
+  if (now < nycCache.downUntil) {
+    return { cameras: nycCache.data ? nycCache.data.slice(0, limit) : [], live: false, cached: Boolean(nycCache.data?.length) };
+  }
   try {
-    const r = await fetchWithTimeout(NYC_DOT_API, 8500);
+    const r = await fetchWithTimeout(NYC_DOT_API, 4500, { headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0 (compatible; gods-eye/1.0)' } });
     if (!r.ok) throw new Error(`NYC DOT HTTP ${r.status}`);
     const rows = await r.json();
     const parsed = [];
@@ -393,10 +396,12 @@ async function fetchNycDotCameras(limit = 80) {
     parsed.sort((a, b) => a._dist - b._dist);
     const clean = parsed.map(({ _dist, ...rest }) => rest);
     if (clean.length > 0) {
-      nycCache = { data: clean, fetchedAt: now };
+      nycCache = { data: clean, fetchedAt: now, downUntil: 0 };
       return { cameras: clean.slice(0, limit), live: true, cached: false };
     }
-  } catch { /* fallback to stale cache */ }
+  } catch {
+    nycCache.downUntil = now + 5 * 60 * 1000;
+  }
   if (nycCache.data?.length) {
     return { cameras: nycCache.data.slice(0, limit), live: false, cached: true };
   }
@@ -492,7 +497,8 @@ async function fetchIbbCamerasBridged() {
   const row = await readBridge('ibb_cameras', 4000);
   const cams = row?.payload?.cameras;
   if (Array.isArray(cams) && cams.length && row.ageMs < 24 * 3600 * 1000) {
-    return { cameras: cams, ok: true, cached: true, bridge: true, bridgeUpdatedAt: row.updatedAt };
+    const bridgeVideoOk = row?.meta?.videoHostReachableFromBridge ?? row?.payload?.videoHostReachableFromBridge ?? null;
+    return { cameras: cams, ok: true, cached: true, bridge: true, bridgeUpdatedAt: row.updatedAt, videoHostReachableFromBridge: bridgeVideoOk };
   }
   const direct = await fetchIbbCameras();
   return { ...direct, bridge: false };
@@ -756,10 +762,14 @@ export default async function handler(req, res) {
 
   // Dedicated İBB İstanbul endpoint (?source=ibb) backed by TR-IP Supabase bridge
   if (source === 'ibb' || source === 'istanbul') {
-    const [ibb, probe] = await Promise.all([fetchIbbCamerasBridged(), probeIbbVideoHost()]);
+    const ibb = await fetchIbbCamerasBridged();
+    const probe = ibb.videoHostReachableFromBridge === false
+      ? { ok: false, detail: 'bridge: video host unreachable' }
+      : await probeIbbVideoHost();
     const ordered = sortIbbIconic(ibb.cameras || []).slice(0, limit).map((c) => ({
       ...c,
       streamLive: probe.ok === true,
+      preferSnapshot: probe.ok !== true && Boolean(c.image),
       badge: probe.ok === true ? 'LIVE' : 'IBB',
     }));
     return send(

@@ -86,7 +86,7 @@ const scene = viewer.scene;
 viewer.resolutionScale = 1;
 scene.backgroundColor = Cesium.Color.BLACK;
 scene.fog.enabled = true;
-scene.postProcessStages.fxaa.enabled = !LOW_POWER;
+scene.postProcessStages.fxaa.enabled = !LOW_POWER && (scene.msaaSamples ?? 1) < 2;
 if (LOW_POWER) { scene.globe.maximumScreenSpaceError = 3; scene.globe.tileCacheSize = 60; }
 scene.renderError.addEventListener((_, err) => fatal('Grafik hatası', 'Çizim sırasında hata oluştu, sayfayı yenileyin. (' + (err?.message || err) + ')'));
 scene.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fatal('Grafik bağlamı kayboldu', 'Cihazın grafik belleği yetersiz kaldı. Sayfayı yenileyin; mümkünse daha az uydu (ör. “En parlaklar”) seçin.'); });

@@ -569,7 +569,8 @@ export function initCameraWall(ctx, camerasApi) {
       }
     };
 
-    const isHls = !!cam.stream && (cam.kind === 'hls' || cam.kind === 'ibb');
+    const ibbPreferSnap = cam.kind === 'ibb' && (cam.preferSnapshot === true || cam.streamLive === false) && Boolean(cam.image);
+    const isHls = !!cam.stream && (cam.kind === 'hls' || (cam.kind === 'ibb' && !ibbPreferSnap));
     if (isHls) {
       const video = document.createElement('video');
       video.muted = true;
@@ -937,6 +938,7 @@ export function initCameraWall(ctx, camerasApi) {
       b.type = 'button';
       b.className = 'vw-top-btn';
       b.title = '2×2 / 3×3 Canlı Kamera Duvarı (Kontrol Odası Modu)';
+      b.setAttribute('aria-label', 'Canlı Kamera Duvarı (2×2 / 3×3)');
       b.innerHTML = '🧱<span class="vw-long"> Kamera Duvarı</span>';
       b.onclick = () => openWall();
       const vm = document.getElementById('viewmode');

@@ -313,7 +313,8 @@ const DIR_CSS = `
   color: #fff;
 }
 @media (max-width: 760px) {
-  .vdir-top-btn { display: none !important; }
+  .vdir-top-btn { padding: 3px 6px; }
+  .vdir-top-btn .vdir-long { display: none; }
   #vision-dir-overlay { padding: 8px; }
   .vdir-shell { height: 92vh; }
   .vdir-list { grid-template-columns: 1fr; }
@@ -329,7 +330,8 @@ function injectStyles() {
 }
 
 function normalizeCamera(c) {
-  const isHls = (c.kind === 'hls' && !!c.stream) || (c.kind === 'ibb' && !!c.stream);
+  const ibbPreferSnap = c.kind === 'ibb' && (c.preferSnapshot === true || c.streamLive === false) && Boolean(c.image);
+  const isHls = (c.kind === 'hls' && !!c.stream) || (c.kind === 'ibb' && !!c.stream && !ibbPreferSnap);
   return {
     ...c,
     country: c.country || 'Diğer',
@@ -699,7 +701,8 @@ export function initCameraDirectory(ctx, camerasApi) {
       b.type = 'button';
       b.className = 'vdir-top-btn';
       b.title = 'Ülke/Şehir Filtreli Canlı CCTV Rehberi';
-      b.textContent = '🌐 CCTV Rehberi';
+      b.setAttribute('aria-label', 'Ülke ve Şehir Filtreli Canlı CCTV Rehberi');
+      b.innerHTML = '🌐<span class="vdir-long"> CCTV Rehberi</span>';
       b.onclick = () => openDirectory();
       const vw = top.querySelector('.vw-top-btn');
       const vm = document.getElementById('viewmode');
