@@ -393,3 +393,269 @@
     max-height: 460px;
   }
 }
+
+/* === Sprint 2: Command Palette (Cmd+K), RIPEstat BGP Lookup, Sensor Sync & Mobile Polish === */
+.tac-sensor-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #00ff88;
+  background: rgba(0, 255, 136, 0.12);
+  border: 1px solid rgba(0, 255, 136, 0.35);
+  backdrop-filter: blur(10px);
+  white-space: nowrap;
+}
+
+.tac-cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(5, 9, 16, 0.68);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 11vh 14px 16px;
+}
+.tac-cmdk-backdrop[hidden] { display: none !important; }
+
+.tac-cmdk {
+  width: min(620px, 100%);
+  max-height: 74vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 17, 28, 0.94);
+  border: 1px solid rgba(0, 240, 255, 0.32);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 28px rgba(0, 240, 255, 0.12);
+  overflow: hidden;
+  color: var(--tac-text, #e6f0ff);
+}
+
+.tac-cmdk-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.tac-cmdk-icon {
+  color: #00f0ff;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+#tac-cmdk-input {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: #f4f8ff;
+  font-size: 14px;
+  font-family: inherit;
+}
+#tac-cmdk-input::placeholder { color: rgba(180, 200, 230, 0.52); }
+
+.tac-kbd {
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: rgba(220, 234, 255, 0.8);
+}
+
+.tac-cmdk-body {
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tac-cmdk-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e6f0ff;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+}
+.tac-cmdk-item:hover,
+.tac-cmdk-item.sel {
+  background: rgba(0, 240, 255, 0.1);
+  border-color: rgba(0, 240, 255, 0.28);
+}
+
+.tac-cmdk-cat {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: #00f0ff;
+  opacity: 0.9;
+}
+
+.tac-cmdk-label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-cmdk-hint {
+  font-size: 11px;
+  color: rgba(180, 200, 230, 0.65);
+  white-space: nowrap;
+}
+
+.tac-cmdk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 10.5px;
+  color: rgba(180, 200, 230, 0.65);
+}
+
+/* BGP / ASN Lookup inside Drawer & Cmd+K */
+.tac-bgp-form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.tac-bgp-form input {
+  flex: 1;
+  background: rgba(6, 11, 20, 0.8);
+  border: 1px solid rgba(0, 240, 255, 0.25);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #eef5ff;
+  font-size: 12px;
+  outline: none;
+}
+.tac-bgp-form input:focus { border-color: #00f0ff; }
+
+.tac-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.tac-chip {
+  font-size: 10.5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cfe3ff;
+  cursor: pointer;
+}
+.tac-chip:hover {
+  border-color: rgba(0, 240, 255, 0.45);
+  color: #00f0ff;
+}
+
+.tac-lookup-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 240, 255, 0.06);
+  border: 1px solid rgba(0, 240, 255, 0.24);
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.tac-lookup-box.err {
+  background: rgba(255, 42, 77, 0.1);
+  border-color: rgba(255, 42, 77, 0.35);
+  color: #ff9aab;
+}
+.tac-lookup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.tac-lookup-meta {
+  font-size: 11.5px;
+  color: rgba(215, 230, 250, 0.85);
+}
+.tac-lookup-meta code {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #8eeeff;
+}
+.tac-prefix-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.tac-mini-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  background: rgba(0, 240, 255, 0.12);
+  color: #b8f6ff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tac-mini-btn.primary {
+  background: rgba(0, 240, 255, 0.22);
+  color: #ffffff;
+}
+.tac-mini-btn:hover { background: rgba(0, 240, 255, 0.28); }
+
+/* Mobile Tactical UX Polish */
+@media (max-width: 640px) {
+  #tac-dock {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
+    -webkit-overflow-scrolling: touch;
+  }
+  #tac-dock::-webkit-scrollbar { display: none; }
+  .tac-btn {
+    min-height: 38px;
+    padding: 7px 11px;
+    flex-shrink: 0;
+  }
+  .tac-drawer::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+    margin: 7px auto 2px;
+    flex-shrink: 0;
+  }
+  .tac-cmdk-backdrop {
+    padding: 12px 10px;
+    align-items: flex-start;
+  }
+  .tac-cmdk-item {
+    grid-template-columns: 76px 1fr;
+    min-height: 42px;
+  }
+  .tac-cmdk-hint { display: none; }
+}

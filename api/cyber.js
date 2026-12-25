@@ -306,15 +306,200 @@ async function batchGeolocate(ips) {
   return map;
 }
 
+
+const LOOKUP_CACHE = new Map();
+const LOOKUP_TTL_MS = 5 * 60_000;
+
+async function loadRipeTrStats() {
+  const { data, latencyMs } = await fetchJsonSafe(
+    "https://stat.ripe.net/data/country-routing-stats/data.json?resource=TR",
+    7500
+  );
+  const stats = data?.data?.stats || [];
+  const latest = stats.length ? stats[stats.length - 1] : null;
+  const prev = stats.length > 1 ? stats[stats.length - 2] : null;
+  return {
+    resource: "TR",
+    latest: latest ? {
+      time: Array.isArray(latest.timeline) ? (latest.timeline[0]?.starttime || null) : (latest.timeline || data?.data?.latest_time || null),
+      asnsRouted: latest.asns_ris ?? null,
+      v4Prefixes: latest.v4_prefixes_ris ?? null,
+      v6Prefixes: latest.v6_prefixes_ris ?? null,
+      asnsDelta: prev && latest.asns_ris != null && prev.asns_ris != null ? latest.asns_ris - prev.asns_ris : 0,
+      v4Delta: prev && latest.v4_prefixes_ris != null && prev.v4_prefixes_ris != null ? latest.v4_prefixes_ris - prev.v4_prefixes_ris : 0,
+    } : null,
+    latencyMs,
+  };
+}
+
+async function loadAbuseChOptional() {
+  const key = (process.env.ABUSECH_AUTH_KEY || "").trim();
+  if (!key) return { configured: false, urlhaus: null, threatfox: null };
+  const t0 = Date.now();
+  const [uhR, tfR] = await Promise.allSettled([
+    fetchJsonSafe("https://urlhaus-api.abuse.ch/v1/urls/recent/limit/20/", 7500, {
+      headers: { "Auth-Key": key },
+    }),
+    fetchJsonSafe("https://threatfox-api.abuse.ch/api/v1/", 7500, {
+      method: "POST",
+      headers: { "content-type": "application/json", "Auth-Key": key },
+      body: JSON.stringify({ query: "get_iocs", days: 1 }),
+    }),
+  ]);
+  const urlhaus = uhR.status === "fulfilled" && Array.isArray(uhR.value.data?.urls)
+    ? {
+        count: uhR.value.data.urls.length,
+        items: uhR.value.data.urls.slice(0, 12).map((u) => ({
+          id: u.id,
+          url: u.url,
+          host: u.host,
+          threat: u.threat || "malware_download",
+          status: u.url_status || "unknown",
+          tags: u.tags || [],
+          dateAdded: u.date_added || null,
+        })),
+      }
+    : null;
+  const tfRaw = tfR.status === "fulfilled" && Array.isArray(tfR.value.data?.data) ? tfR.value.data.data : null;
+  const threatfox = tfRaw
+    ? {
+        count: tfRaw.length,
+        items: tfRaw.slice(0, 12).map((x) => ({
+          id: x.id,
+          ioc: x.ioc,
+          iocType: x.ioc_type,
+          malware: x.malware_printable || x.malware || "Unknown",
+          confidence: x.confidence_level ?? null,
+          firstSeen: x.first_seen || null,
+        })),
+      }
+    : null;
+  return { configured: true, urlhaus, threatfox, latencyMs: Date.now() - t0 };
+}
+
+async function handleRipeLookup(raw) {
+  const q = String(raw || "").trim();
+  if (!q || q.length > 64) return { ok: false, error: "Geçersiz sorgu" };
+  const key = q.toUpperCase();
+  const hit = LOOKUP_CACHE.get(key);
+  if (hit && Date.now() - hit.ts < LOOKUP_TTL_MS) {
+    return { ...hit.data, fromCache: true };
+  }
+
+  const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(q);
+  const asnMatch = key.match(/^(?:AS)?(\d{1,10})$/);
+  const isCc = /^[A-Z]{2}$/.test(key) && !!CENTROIDS[key];
+  const queriedAt = new Date().toISOString();
+
+  if (isIp) {
+    const [netR, geoR] = await Promise.allSettled([
+      fetchJsonSafe(`https://stat.ripe.net/data/network-info/data.json?resource=${encodeURIComponent(q)}`, 6500),
+      fetchJsonSafe(`http://ip-api.com/json/${encodeURIComponent(q)}?fields=status,country,countryCode,city,lat,lon,isp,org,as,query`, 5000),
+    ]);
+    const netData = netR.status === "fulfilled" ? netR.value.data?.data : null;
+    const asns = Array.isArray(netData?.asns) ? netData.asns : [];
+    const primaryAsn = asns[0] ? `AS${asns[0]}` : null;
+    let holder = null;
+    if (primaryAsn) {
+      try {
+        const ov = await fetchJsonSafe(`https://stat.ripe.net/data/as-overview/data.json?resource=${primaryAsn}`, 5500);
+        holder = ov.data?.data?.holder || null;
+      } catch { /* optional */ }
+    }
+    const geo = geoR.status === "fulfilled" && geoR.value.data?.status === "success" ? geoR.value.data : null;
+    const result = {
+      ok: true,
+      kind: "ip",
+      query: q,
+      queriedAt,
+      source: "RIPEstat + ip-api",
+      prefix: netData?.prefix || null,
+      asns: asns.map((a) => `AS${a}`),
+      primaryAsn,
+      holder,
+      geo: geo ? {
+        lat: geo.lat,
+        lon: geo.lon,
+        city: geo.city || "",
+        country: geo.country || "",
+        countryCode: geo.countryCode || "",
+        isp: geo.isp || "",
+        org: geo.org || "",
+      } : null,
+    };
+    if (LOOKUP_CACHE.size > 100) LOOKUP_CACHE.clear();
+    LOOKUP_CACHE.set(key, { ts: Date.now(), data: result });
+    return result;
+  }
+
+  if (asnMatch) {
+    const asn = `AS${asnMatch[1]}`;
+    const [ovR, prefR] = await Promise.allSettled([
+      fetchJsonSafe(`https://stat.ripe.net/data/as-overview/data.json?resource=${asn}`, 6500),
+      fetchJsonSafe(`https://stat.ripe.net/data/announced-prefixes/data.json?resource=${asn}`, 7500),
+    ]);
+    const ov = ovR.status === "fulfilled" ? ovR.value.data?.data : null;
+    const prefixes = prefR.status === "fulfilled" && Array.isArray(prefR.value.data?.data?.prefixes)
+      ? prefR.value.data.data.prefixes
+      : [];
+    const v4 = prefixes.filter((x) => x.prefix && !x.prefix.includes(":"));
+    const v6 = prefixes.filter((x) => x.prefix && x.prefix.includes(":"));
+    const result = {
+      ok: true,
+      kind: "asn",
+      query: asn,
+      queriedAt,
+      source: "RIPEstat",
+      asn,
+      holder: ov?.holder || "Bilinmiyor",
+      announced: ov?.announced ?? (prefixes.length > 0),
+      block: ov?.block?.name || ov?.block?.desc || null,
+      v4PrefixCount: v4.length,
+      v6PrefixCount: v6.length,
+      samplePrefixes: prefixes.slice(0, 12).map((x) => x.prefix),
+    };
+    if (LOOKUP_CACHE.size > 100) LOOKUP_CACHE.clear();
+    LOOKUP_CACHE.set(key, { ts: Date.now(), data: result });
+    return result;
+  }
+
+  if (isCc) {
+    const [lat, lon, trName] = CENTROIDS[key];
+    const statsR = await fetchJsonSafe(`https://stat.ripe.net/data/country-routing-stats/data.json?resource=${key}`, 7500);
+    const stats = statsR.data?.data?.stats || [];
+    const latest = stats.length ? stats[stats.length - 1] : null;
+    const result = {
+      ok: true,
+      kind: "country",
+      query: key,
+      countryName: trName,
+      queriedAt,
+      source: "RIPEstat",
+      geo: { lat, lon, country: trName, countryCode: key },
+      asnsRouted: latest?.asns_ris ?? null,
+      v4Prefixes: latest?.v4_prefixes_ris ?? null,
+      v6Prefixes: latest?.v6_prefixes_ris ?? null,
+      timeline: latest?.timeline || null,
+    };
+    if (LOOKUP_CACHE.size > 100) LOOKUP_CACHE.clear();
+    LOOKUP_CACHE.set(key, { ts: Date.now(), data: result });
+    return result;
+  }
+
+  return { ok: false, error: "IPv4 (örn. 1.1.1.1), ASN (örn. AS9121) veya ISO-2 ülke kodu (örn. TR) girin." };
+}
+
 async function buildPayload() {
   const startedAt = new Date().toISOString();
-  const [iodaR, kevR, feodoR, spamR, etR, torR] = await Promise.allSettled([
+  const [iodaR, kevR, feodoR, spamR, etR, torR, ripeR, abuseR] = await Promise.allSettled([
     loadIoda(),
     loadCisaKev(),
     loadFeodo(),
     loadSpamhaus(),
     loadEmergingThreats(),
     loadTorExits(),
+    loadRipeTrStats(),
+    loadAbuseChOptional(),
   ]);
 
   const sources = {
@@ -336,8 +521,11 @@ async function buildPayload() {
     tor: torR.status === 'fulfilled'
       ? { ok: true, count: torR.value.totalCount, latencyMs: torR.value.latencyMs, label: 'Tor Project Exit List' }
       : { ok: false, error: torR.reason?.message || 'Hata', label: 'Tor Project Exit List' },
-    abusechAuth: process.env.ABUSECH_AUTH_KEY
-      ? { ok: true, mode: 'configured', label: 'Abuse.ch Auth-Key' }
+    ripestat: ripeR.status === 'fulfilled'
+      ? { ok: true, count: ripeR.value.latest?.asnsRouted ?? 0, latencyMs: ripeR.value.latencyMs, label: 'RIPEstat BGP (TR & Sorgu)' }
+      : { ok: false, error: ripeR.reason?.message || 'Hata', label: 'RIPEstat BGP' },
+    abusechAuth: abuseR.status === 'fulfilled' && abuseR.value.configured
+      ? { ok: true, mode: 'configured', count: (abuseR.value.urlhaus?.count || 0) + (abuseR.value.threatfox?.count || 0), latencyMs: abuseR.value.latencyMs, label: 'URLhaus & ThreatFox (Abuse.ch)' }
       : { ok: false, mode: 'optional-no-key', label: 'URLhaus/ThreatFox (Auth-Key isteğe bağlı)' },
   };
 
@@ -459,12 +647,27 @@ async function buildPayload() {
       tor: torR.status === 'fulfilled'
         ? { totalCount: torR.value.totalCount, mappedCount: markers.filter((m) => m.kind === 'tor').length }
         : { totalCount: 0, mappedCount: 0 },
+      urlhaus: abuseR.status === 'fulfilled' ? abuseR.value.urlhaus : null,
+      threatfox: abuseR.status === 'fulfilled' ? abuseR.value.threatfox : null,
       markers,
     },
+    ripestat: ripeR.status === 'fulfilled' ? ripeR.value : { resource: 'TR', latest: null },
   };
 }
 
 export default async function handler(req, res) {
+  const urlObj = new URL(req.url || "/api/cyber", "http://localhost");
+  const lookup = (req.query?.lookup || urlObj.searchParams.get("lookup") || "").trim();
+  if (lookup) {
+    try {
+      const result = await handleRipeLookup(lookup);
+      return send(res, result.ok ? 200 : 400, result, {
+        "cache-control": "public, max-age=180, s-maxage=300",
+      });
+    } catch (err) {
+      return send(res, 502, { ok: false, error: err?.message || String(err) });
+    }
+  }
   const now = Date.now();
   if (cached && now - cachedAt < CACHE_TTL_MS) {
     return send(res, 200, { ...cached, fromCache: true }, {
