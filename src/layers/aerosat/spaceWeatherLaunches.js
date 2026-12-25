@@ -1,5 +1,5 @@
-// AeroSat Layer 3: Space Weather (NOAA SWPC) & Upcoming Rocket Launches (Launch Library 2)
-// Data source: /api/space (with direct NOAA SWPC + LL2 fallback in static mode)
+// AeroSat Layer 3: Space Weather (NOAA SWPC), Live Aurora Oval (OVATION) & Upcoming Rocket Launches (Launch Library 2)
+// Data source: /api/space?kind=all & /api/space?kind=aurora (with direct NOAA SWPC + LL2 fallback in static mode)
 
 function makeLaunchIcon(colorCss) {
   const c = document.createElement('canvas');
@@ -8,7 +8,6 @@ function makeLaunchIcon(colorCss) {
   const g = c.getContext('2d');
   g.translate(24, 24);
 
-  // Outer pad target ring
   g.strokeStyle = colorCss;
   g.lineWidth = 2;
   g.beginPath();
@@ -20,7 +19,6 @@ function makeLaunchIcon(colorCss) {
   g.arc(0, 0, 16, 0, Math.PI * 2);
   g.fill();
 
-  // Rocket silhouette
   g.fillStyle = colorCss;
   g.beginPath();
   g.moveTo(0, -12);
@@ -36,7 +34,6 @@ function makeLaunchIcon(colorCss) {
   g.closePath();
   g.fill();
 
-  // Porthole window
   g.fillStyle = '#08101c';
   g.beginPath();
   g.arc(0, -2, 2.2, 0, Math.PI * 2);
@@ -94,6 +91,39 @@ function kpColor(kp) {
   return '#5dff9b';
 }
 
+function auroraColorCss(prob) {
+  if (prob >= 75) return '#d966ff';
+  if (prob >= 55) return '#80ff66';
+  if (prob >= 35) return '#39ff9e';
+  return '#22e58a';
+}
+
+function downsampleDirectAurora(coords, stepDeg = 2) {
+  const bins = new Map();
+  let maxProb = 0;
+  for (const pt of coords || []) {
+    if (!Array.isArray(pt) || pt.length < 3) continue;
+    const prob = Number(pt[2]);
+    if (!Number.isFinite(prob) || prob < 15) continue;
+    if (prob > maxProb) maxProb = prob;
+    let lon = Number(pt[0]);
+    const lat = Number(pt[1]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    if (lon > 180) lon -= 360;
+    const bLon = Math.round(lon / stepDeg) * stepDeg;
+    const bLat = Math.round(lat / stepDeg) * stepDeg;
+    const key = `${bLon},${bLat}`;
+    const prev = bins.get(key);
+    if (prev == null || prob > prev) bins.set(key, Math.round(prob));
+  }
+  const points = [];
+  for (const [k, prob] of bins.entries()) {
+    const [lo, la] = k.split(',');
+    points.push([Number(lo), Number(la), prob]);
+  }
+  return { points, maxProb: Math.round(maxProb), count: points.length };
+}
+
 export function registerSpaceWeatherLaunches(ctx, registry) {
   const { Cesium, scene, fmt, timeStr, escapeHtml, RELIABILITY } = ctx;
   const LAYER_ID = 'aerosat-space';
@@ -108,57 +138,94 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
 
   const billboards = scene.primitives.add(new Cesium.BillboardCollection({ scene }));
   const labels = scene.primitives.add(new Cesium.LabelCollection({ scene }));
+  const auroraPoints = scene.primitives.add(new Cesium.PointPrimitiveCollection());
 
-  const launchMap = new Map(); // id -> { item, bb, lbl, color }
+  const launchMap = new Map();
   let latestWeather = null;
+  let latestAurora = null;
+  let auroraEnabled = true;
   let layerEnabled = false;
 
   function renderWeatherSummary() {
     const el = document.getElementById('aerosat-swpc-box');
     if (!el) return;
     const sw = latestWeather;
-    if (!sw) {
+    const aur = latestAurora;
+    if (!sw && !aur) {
       el.innerHTML = '<span>NOAA SWPC verisi yükleniyor…</span>';
       return;
     }
-    const kpVal = Number.isFinite(sw.kp) ? sw.kp.toFixed(2) : '—';
-    const col = kpColor(sw.kp);
-    const g = sw.scales?.G?.scale ?? 0;
-    const s = sw.scales?.S?.scale ?? 0;
-    const r = sw.scales?.R?.scale ?? 0;
-    const xray = sw.xray?.flareClass || '—';
-    const topAlert = sw.alerts?.[0]?.headline || '';
+    const kpVal = sw && Number.isFinite(sw.kp) ? sw.kp.toFixed(2) : '—';
+    const col = kpColor(sw?.kp);
+    const g = sw?.scales?.G?.scale ?? 0;
+    const s = sw?.scales?.S?.scale ?? 0;
+    const r = sw?.scales?.R?.scale ?? 0;
+    const xray = sw?.xray?.flareClass || '—';
+    const topAlert = sw?.alerts?.[0]?.headline || '';
+    const aurMax = aur && Number.isFinite(aur.maxProb) ? `%${aur.maxProb}` : '—';
+    const aurCol = aur?.maxProb >= 55 ? '#d966ff' : '#39ff9e';
 
     el.innerHTML = `
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:10px;line-height:1.45">
-        <span>Kp: <strong style="color:${col}">${escapeHtml(kpVal)} (${escapeHtml(sw.gLevel || 'G0')})</strong></span>
+        <span>Kp: <strong style="color:${col}">${escapeHtml(kpVal)} (${escapeHtml(sw?.gLevel || 'G0')})</strong></span>
         <span>G${g} · S${s} · R${r}</span>
         <span>GOES: <strong>${escapeHtml(xray)}</strong></span>
+        <span>Aurora Maks: <strong style="color:${aurCol}">${escapeHtml(aurMax)}</strong></span>
       </div>
       ${topAlert ? `<div style="font-size:9.5px;opacity:.85;margin-top:3px;word-break:break-word">⚠ ${escapeHtml(topAlert.slice(0, 110))}</div>` : ''}
     `;
   }
 
+  async function fetchAuroraData() {
+    if (!ctx.STATIC) {
+      const res = await ctx.fetchJSON('/api/space?kind=aurora', {
+        timeoutMs: 14000,
+        retries: 0,
+        source: 'aerosat-aurora',
+      });
+      if (res.ok && res.data && Array.isArray(res.data.points)) {
+        return res.data;
+      }
+    }
+
+    const direct = await ctx.fetchJSON('https://services.swpc.noaa.gov/json/ovation_aurora_latest.json', {
+      timeoutMs: 14000,
+      retries: 0,
+    });
+    if (direct.ok && Array.isArray(direct.data?.coordinates)) {
+      let sampled = downsampleDirectAurora(direct.data.coordinates, 2);
+      if (sampled.count > 2200) sampled = downsampleDirectAurora(direct.data.coordinates, 3);
+      return {
+        source: 'NOAA SWPC OVATION (doğrudan)',
+        obsTime: direct.data['Observation Time'] || null,
+        forecastTime: direct.data['Forecast Time'] || null,
+        ...sampled,
+      };
+    }
+    return null;
+  }
+
   async function fetchSpaceData() {
     if (!ctx.STATIC) {
-      const res = await ctx.fetchJSON('/api/space?kind=all', {
-        timeoutMs: 18000,
-        retries: 1,
-        source: 'aerosat-space',
-      });
-      if (res.ok && res.data?.ok) {
+      const [allRes, aurRes] = await Promise.allSettled([
+        ctx.fetchJSON('/api/space?kind=all', { timeoutMs: 18000, retries: 1, source: 'aerosat-space' }),
+        fetchAuroraData(),
+      ]);
+      const aurora = aurRes.status === 'fulfilled' ? aurRes.value : null;
+      if (allRes.status === 'fulfilled' && allRes.value.ok && allRes.value.data && (allRes.value.data.spaceWeather || allRes.value.data.launches)) {
         return {
-          spaceWeather: res.data.spaceWeather || null,
-          launches: res.data.launches?.items || [],
-          launchSource: res.data.launches?.source || 'Launch Library 2',
+          spaceWeather: allRes.value.data.spaceWeather || null,
+          launches: allRes.value.data.launches?.items || [],
+          launchSource: allRes.value.data.launches?.source || 'Launch Library 2',
+          aurora,
         };
       }
     }
 
-    // Direct fallback (static GitHub Pages build)
-    const [kpRes, llRes] = await Promise.allSettled([
+    const [kpRes, llRes, aurRes] = await Promise.allSettled([
       ctx.fetchJSON('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json', { timeoutMs: 10000 }),
       ctx.fetchJSON('https://lldev.thespacedevs.com/2.3.0/launches/upcoming/?limit=15', { timeoutMs: 12000 }),
+      fetchAuroraData(),
     ]);
 
     let spaceWeather = null;
@@ -208,10 +275,30 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
       }
     }
 
-    if (!spaceWeather && !launches.length) {
+    const aurora = aurRes.status === 'fulfilled' ? aurRes.value : null;
+    if (!spaceWeather && !launches.length && !aurora) {
       throw new Error('NOAA SWPC / Launch Library 2 verisi alınamadı');
     }
-    return { spaceWeather, launches, launchSource: 'Launch Library 2 (doğrudan)' };
+    return { spaceWeather, launches, launchSource: 'Launch Library 2 (doğrudan)', aurora };
+  }
+
+  function renderAurora() {
+    auroraPoints.removeAll();
+    if (!layerEnabled || !auroraEnabled || !latestAurora?.points?.length) {
+      ctx.requestRender();
+      return;
+    }
+    for (const [lon, lat, prob] of latestAurora.points) {
+      const alpha = Math.min(0.88, 0.28 + (prob / 100) * 0.65);
+      const px = Math.min(12, 5 + (prob / 100) * 7);
+      auroraPoints.add({
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, 110000),
+        pixelSize: px,
+        color: Cesium.Color.fromCssColorString(auroraColorCss(prob)).withAlpha(alpha),
+        scaleByDistance: new Cesium.NearFarScalar(1e6, 1.35, 3.5e7, 0.55),
+      });
+    }
+    ctx.requestRender();
   }
 
   function setVisible(show) {
@@ -219,20 +306,38 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
       rec.bb.show = show;
       rec.lbl.show = show;
     }
+    auroraPoints.show = show && auroraEnabled;
     ctx.requestRender();
+  }
+
+  function wireControls() {
+    const aurEl = document.getElementById('aerosat-aurora-toggle');
+    if (aurEl && !aurEl.dataset.bound) {
+      aurEl.dataset.bound = '1';
+      aurEl.checked = auroraEnabled;
+      aurEl.addEventListener('change', () => {
+        auroraEnabled = aurEl.checked;
+        auroraPoints.show = layerEnabled && auroraEnabled;
+        if (auroraEnabled && !auroraPoints.length && latestAurora?.points?.length) {
+          renderAurora();
+        } else {
+          ctx.requestRender();
+        }
+      });
+    }
   }
 
   async function refresh() {
     if (!layerEnabled) return;
-    const { spaceWeather, launches, launchSource } = await fetchSpaceData();
+    const { spaceWeather, launches, launchSource, aurora } = await fetchSpaceData();
     latestWeather = spaceWeather;
+    if (aurora) latestAurora = aurora;
     renderWeatherSummary();
 
     billboards.removeAll();
     labels.removeAll();
     launchMap.clear();
 
-    // Slightly fan out launches sharing the exact same pad coordinates so every launch is selectable
     const padCounts = new Map();
     for (const item of launches) {
       const padKey = `${item.pad.lat.toFixed(3)},${item.pad.lon.toFixed(3)}`;
@@ -272,12 +377,16 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
       launchMap.set(item.id, { item, bb, lbl, color: col });
     }
 
+    renderAurora();
+    auroraPoints.show = layerEnabled && auroraEnabled;
+
     registry.setCount(LAYER_ID, launchMap.size);
     const kpStr = Number.isFinite(spaceWeather?.kp) ? `Kp ${spaceWeather.kp.toFixed(1)}` : 'Kp —';
+    const aurStr = latestAurora && Number.isFinite(latestAurora.maxProb) ? ` · Aurora %${latestAurora.maxProb}` : '';
     registry.setStatus(
       LAYER_ID,
       'ok',
-      `UZAY HAVASI & FIRLATMA · ${kpStr} · ${fmt(launchMap.size)} fırlatma (${launchSource}) · ${timeStr(new Date())}`,
+      `UZAY HAVASI & FIRLATMA · ${kpStr}${aurStr} · ${fmt(launchMap.size)} fırlatma (${launchSource}) · ${timeStr(new Date())}`,
       { reliabilityLabel: RELIABILITY.LIVE }
     );
     ctx.requestRender();
@@ -289,14 +398,24 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
     category: 'space',
     icon: '🚀',
     color: '#c38bff',
-    sourceBadge: 'NOAA SWPC · LL2',
+    sourceBadge: 'NOAA SWPC · OVATION · LL2',
     reliabilityLabel: RELIABILITY.LIVE,
     defaultOn: false,
     mobileDefault: false,
-    refreshMs: 5 * 60 * 1000, // 5 min
-    subHtml: `<div id="aerosat-swpc-box"><span>Katmanı açarak canlı NOAA SWPC Kp/fırtına ve yaklaşan fırlatmaları yükleyin.</span></div>`,
+    refreshMs: 5 * 60 * 1000,
+    subHtml: `
+      <label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;cursor:pointer;font-size:10.5px">
+        <input type="checkbox" id="aerosat-aurora-toggle" checked>
+        <span>Aurora Ovali (NOAA SWPC OVATION)</span>
+      </label>
+      <div id="aerosat-swpc-box"><span>Katmanı açarak canlı NOAA SWPC Kp/fırtına, aurora ovali ve yaklaşan fırlatmaları yükleyin.</span></div>
+    `,
+    init() {
+      wireControls();
+    },
     async enable() {
       layerEnabled = true;
+      wireControls();
       setVisible(true);
       await refresh();
     },
@@ -326,6 +445,9 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
       const swText = sw && Number.isFinite(sw.kp)
         ? `Kp ${sw.kp.toFixed(2)} (${sw.gLevel || 'G0'}) · G${sw.scales?.G?.scale ?? 0}/S${sw.scales?.S?.scale ?? 0}/R${sw.scales?.R?.scale ?? 0}${sw.xray?.flareClass ? ' · GOES ' + sw.xray.flareClass : ''}`
         : '—';
+      const aurText = latestAurora && Number.isFinite(latestAurora.maxProb)
+        ? `Maks %${latestAurora.maxProb} (${fmt(latestAurora.count)} nokta)`
+        : '—';
 
       return {
         kind: '🚀 ROKET FIRLATMASI · LAUNCH',
@@ -346,6 +468,7 @@ export function registerSpaceWeatherLaunches(ctx, registry) {
           ['Konum', escapeHtml(`${l.pad?.location || '—'}${l.pad?.country ? ' (' + l.pad.country + ')' : ''}`)],
           ['Koordinat', `${l.pad.lat.toFixed(4)}, ${l.pad.lon.toFixed(4)}`],
           ['NOAA Uzay Havası', escapeHtml(swText)],
+          ['Aurora Ovali (OVATION)', escapeHtml(aurText)],
           ['Detay', `<a target="_blank" rel="noopener" href="${escapeHtml(l.url)}">Launch Library 2 ↗</a> · <a target="_blank" rel="noopener" href="https://www.swpc.noaa.gov/">NOAA SWPC ↗</a>`],
         ],
         html: l.mission?.description
