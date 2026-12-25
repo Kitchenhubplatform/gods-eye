@@ -20,12 +20,23 @@ export function createAisLayer(ctx) {
 
   function shipIcon(color) {
     if (iconCache.has(color)) return iconCache.get(color);
-    const c = document.createElement('canvas'); c.width = 32; c.height = 44;
+    const c = document.createElement('canvas'); c.width = 36; c.height = 44;
     const g = c.getContext('2d');
+    // Tactical directional chevron (God's Eye View maritime style)
+    g.shadowColor = color;
+    g.shadowBlur = 6;
     g.beginPath();
-    g.moveTo(16, 2); g.lineTo(28, 20); g.lineTo(26, 40); g.lineTo(6, 40); g.lineTo(4, 20); g.closePath();
-    g.fillStyle = color; g.fill();
-    g.lineWidth = 2.5; g.strokeStyle = 'rgba(0,10,16,.9)'; g.stroke();
+    g.moveTo(18, 3);
+    g.lineTo(31, 38);
+    g.lineTo(18, 30);
+    g.lineTo(5, 38);
+    g.closePath();
+    g.fillStyle = color;
+    g.fill();
+    g.shadowBlur = 0;
+    g.lineWidth = 1.8;
+    g.strokeStyle = 'rgba(4,10,18,.92)';
+    g.stroke();
     const url = c.toDataURL(); iconCache.set(color, url); return url;
   }
 
@@ -106,12 +117,27 @@ export function createAisLayer(ctx) {
           id: { kind: 'm-vessel', key: v.mmsi } });
       }
       let lab = null;
-      if (showLabels && v.name) {
-        lab = labels.add({ position: pos, text: v.name, font: '11px sans-serif', fillColor: Cesium.Color.WHITE,
-          outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          pixelOffset: new Cesium.Cartesian2(10, 0), horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
-          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 4e5), disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          id: { kind: 'm-vessel', key: v.mmsi } });
+      const isMovingNamed = v.name && validSog(v.sog) && v.sog >= 4.0;
+      if ((showLabels && v.name) || isMovingNamed) {
+        const sogTxt = validSog(v.sog) ? v.sog.toFixed(1) + 'KT' : '—';
+        const cogTxt = validCog(v.cog) ? Math.round(v.cog) + '°' : (validHeading(v.heading) ? Math.round(v.heading) + '°' : '—');
+        const typeShort = (ti.label || 'GEMİ').toUpperCase().split('/')[0].trim();
+        const calloutText = v.name.toUpperCase() + '\n' + typeShort + ' · ' + sogTxt + ' · ' + cogTxt;
+        lab = labels.add({
+          position: pos,
+          text: calloutText,
+          font: '600 10px "JetBrains Mono", ui-monospace, monospace',
+          fillColor: Cesium.Color.fromCssColorString('#e2f1ff'),
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(6, 13, 24, 0.84)'),
+          backgroundPadding: new Cesium.Cartesian2(7, 5),
+          pixelOffset: new Cesium.Cartesian2(0, -18),
+          horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+          verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, showLabels ? 6e5 : 2.8e5),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          id: { kind: 'm-vessel', key: v.mmsi },
+        });
       }
       vessels.set(v.mmsi, { ...v, pos, bb, vec, lab, color: ti.color });
     }
