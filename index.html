@@ -69,14 +69,14 @@
     <section>
       <h2>KATMANLAR <small>LAYERS</small></h2>
       <div class="layer-group" data-group="aviation">
-        <label class="layer"><input type="checkbox" id="l-flights" checked /><span class="dot c-flight"></span>Uçuşlar <em id="n-flights">0</em></label>
+        <label class="layer"><input type="checkbox" id="l-flights" /><span class="dot c-flight"></span>Uçuşlar <em id="n-flights">0</em></label>
         <div class="sub">
           <label>Kaynak <select id="flight-source"><option value="auto">Otomatik (OpenSky → adsb.lol)</option><option value="adsb">adsb.lol (görüş alanı)</option></select></label>
           <label class="chk"><input type="checkbox" id="hide-ground" checked /> Yerdekileri gizle</label>
         </div>
       </div>
       <div class="layer-group" data-group="space">
-        <label class="layer"><input type="checkbox" id="l-sats" checked /><span class="dot c-sat"></span>Uydular <em id="n-sats">0</em></label>
+        <label class="layer"><input type="checkbox" id="l-sats" /><span class="dot c-sat"></span>Uydular <em id="n-sats">0</em></label>
         <div class="sub">
           <label>Grup <select id="sat-group">
             <option value="visual" selected>En parlaklar (visual)</option>
@@ -92,7 +92,7 @@
         </div>
       </div>
       <div class="layer-group" data-group="seismic">
-        <label class="layer"><input type="checkbox" id="l-quakes" checked /><span class="dot c-quake"></span>Depremler (24s) <em id="n-quakes">0</em></label>
+        <label class="layer"><input type="checkbox" id="l-quakes" /><span class="dot c-quake"></span>Depremler (24s) <em id="n-quakes">0</em></label>
         <div class="sub">
           <label>Akış <select id="quake-feed"><option value="all_day" selected>Son 24 saat (tümü)</option><option value="2.5_day">Son 24 saat M2.5+</option><option value="4.5_week">Son 7 gün M4.5+</option><option value="significant_month">Son 30 gün önemli</option></select></label>
         </div>
@@ -101,7 +101,7 @@
     <section>
       <h2>İSTİHBARAT <small>INTEL</small></h2>
       <div class="layer-group" data-group="disaster">
-        <label class="layer"><input type="checkbox" id="l-events" checked /><span class="dot c-event"></span>Doğal olaylar (NASA) <em id="n-events">0</em></label>
+        <label class="layer"><input type="checkbox" id="l-events" /><span class="dot c-event"></span>Doğal olaylar (NASA) <em id="n-events">0</em></label>
       </div>
       <div class="layer-group" data-group="weather">
         <label class="layer"><input type="checkbox" id="l-wx" /><span class="dot c-wx"></span>Hava durumu (Open-Meteo)</label>
@@ -121,7 +121,7 @@
         <div class="sub"><span>Kamu yol kameraları: Caltrans (Kaliforniya), Austin TX</span></div>
       </div>
       <div class="layer-group" data-group="media">
-        <label class="layer"><input type="checkbox" id="l-news" checked /><span class="dot c-news"></span>Haber bandı</label>
+        <label class="layer"><input type="checkbox" id="l-news" /><span class="dot c-news"></span>Haber bandı</label>
         <div class="media-row"><select id="media-select" title="TRT canlı yayın"></select><button id="media-open">▶ CANLI TV/RADYO</button></div>
       </div>
     </section>
@@ -147,7 +147,7 @@
       <div class="seg" id="basemap"></div>
       <h2>FİLTRE <small>SENSOR</small></h2>
       <div class="seg" id="look">
-        <button data-l="none" class="on">Sinematik</button><button data-l="nvg">NVG</button><button data-l="flir">FLIR</button><button data-l="crt">CRT</button><button data-l="anime">Anime</button><button data-l="noir">Noir</button><button data-l="snow">Kar</button>
+        <button data-l="none" class="on">Sinematik</button><button data-l="nvg">NVG</button><button data-l="flir">FLIR</button><button data-l="crt">CRT</button><button data-l="toon">TOON</button><button data-l="anime">Anime</button><button data-l="noir">Noir</button><button data-l="snow">Kar</button>
       </div>
     </section>
     <section class="feeds">

@@ -56,7 +56,7 @@ export function createExtras(ctx) {
   // ───────── NASA EONET natural events ─────────
   const evPts = scene.primitives.add(new Cesium.PointPrimitiveCollection());
   const evTracks = scene.primitives.add(new Cesium.PolylineCollection());
-  const lEvents = layer('l-events', true, true);
+  const lEvents = layer('l-events', false, false);
   async function loadEvents() {
     try {
       const d = await getJSON('https://eonet.gsfc.nasa.gov/api/v3/events?status=open&days=45&limit=400');
@@ -187,7 +187,7 @@ export function createExtras(ctx) {
   lCctv.onchange = loadCams;
 
   // ───────── submarine cables (TeleGeography) + landing points ─────────
-  const lCables = layer('l-cables', true, false);
+  const lCables = layer('l-cables', false, false);
   let cableLines = null, landingPts = null;
   async function loadCables() {
     if (cableLines) { cableLines.show = landingPts.show = lCables.checked; return requestRender(); }
@@ -254,7 +254,7 @@ export function createExtras(ctx) {
   $('media-close').onclick = stop;
 
   // ───────── news ticker (BBC Türkçe + TRT Haber RSS) ─────────
-  const lNews = layer('l-news', true, true);
+  const lNews = layer('l-news', false, false);
   let newsTimer = null;
   async function loadNews() {
     clearTimeout(newsTimer);

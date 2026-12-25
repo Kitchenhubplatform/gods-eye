@@ -128,8 +128,8 @@ export function register(ctx, registry) {
     color: '#ff6a3d',
     sourceBadge: 'AFAD · Kandilli · EMSC',
     reliabilityLabel: REL.LIVE,
-    defaultOn: true,
-    mobileDefault: true,
+    defaultOn: false,
+    mobileDefault: false,
     refreshMs: 60_000,
     init: () => {
       quakeState.halo = scene.primitives.add(new Cesium.PointPrimitiveCollection());
@@ -236,7 +236,7 @@ export function register(ctx, registry) {
     color: '#ff9a1f',
     sourceBadge: 'GDACS (JRC/UN)',
     reliabilityLabel: REL.LIVE,
-    defaultOn: true,
+    defaultOn: false,
     mobileDefault: false,
     refreshMs: 10 * 60_000,
     init: () => {

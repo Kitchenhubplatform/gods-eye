@@ -4,6 +4,7 @@
 //  - nvg  (Night Vision): green phosphor luminance, scanlines, animated micro-grain, circular goggle vignette
 //  - flir (Thermal): edge-enhanced ironbow / white-hot false-color thermal ramp
 //  - crt  (Tactical CRT): chromatic aberration, scanlines, barrel vignette, tactical cyan/amber grade
+//  - toon (Cel-shaded editorial: quantized bands, ink outlines, warm vignette */
 import * as Cesium from 'cesium';
 
 const CINEMA_HD_GLSL = /* glsl */ `
@@ -156,6 +157,55 @@ void main(void) {
 }
 `;
 
+const TOON_GLSL = /* glsl */ `
+uniform sampler2D colorTexture;
+in vec2 v_textureCoordinates;
+
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+void main(void) {
+  vec2 uv = v_textureCoordinates;
+  vec2 px = 1.0 / max(czm_viewport.zw, vec2(1.0));
+  vec3 c = texture(colorTexture, uv).rgb;
+
+  // 3x3 smoothed luminance for stable ink outlines (Sobel)
+  float tl = luma(texture(colorTexture, uv + vec2(-px.x,  px.y)).rgb);
+  float tc = luma(texture(colorTexture, uv + vec2( 0.0,   px.y)).rgb);
+  float tr = luma(texture(colorTexture, uv + vec2( px.x,  px.y)).rgb);
+  float ml = luma(texture(colorTexture, uv + vec2(-px.x,  0.0)).rgb);
+  float mr = luma(texture(colorTexture, uv + vec2( px.x,  0.0)).rgb);
+  float bl = luma(texture(colorTexture, uv + vec2(-px.x, -px.y)).rgb);
+  float bc = luma(texture(colorTexture, uv + vec2( 0.0,  -px.y)).rgb);
+  float br = luma(texture(colorTexture, uv + vec2( px.x, -px.y)).rgb);
+  float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+  float gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
+  float edge = smoothstep(0.10, 0.32, length(vec2(gx, gy)));
+
+  // Cel shading: quantize luminance into 5 flat editorial bands, keep hue
+  float lum = luma(c);
+  float bands = 5.0;
+  float q = (floor(lum * bands) + 0.5) / bands;
+  q = mix(q, smoothstep(0.0, 1.0, q), 0.25);
+  vec3 chroma = c / max(lum, 0.04);
+  vec3 cel = clamp(chroma * q, 0.0, 1.0);
+  cel = mix(vec3(q), cel, 1.18);
+
+  // Slightly lifted, print-like palette
+  cel = clamp((cel - 0.5) * 1.06 + 0.52, 0.0, 1.0);
+
+  // Crisp dark ink outlines
+  vec3 ink = vec3(0.035, 0.03, 0.045);
+  cel = mix(cel, ink, edge * 0.88);
+
+  // Subtle warm vignette
+  vec2 d = uv * 2.0 - 1.0;
+  float vig = smoothstep(0.55, 1.5, length(d));
+  cel = mix(cel, cel * vec3(0.78, 0.66, 0.56), vig * 0.55);
+
+  out_FragColor = vec4(clamp(cel, 0.0, 1.0), 1.0);
+}
+`;
+
 /**
  * Attaches real WebGL PostProcessStages to the Cesium scene with graceful fallback.
  * @param {{ viewer: Cesium.Viewer, LOW_POWER: boolean, requestRender: () => void }} ctx
@@ -171,6 +221,7 @@ export function createCinemaShaders(ctx) {
   let nvgStage = null;
   let flirStage = null;
   let crtStage = null;
+  let toonStage = null;
 
   function configureBloom(enable) {
     try {
@@ -189,7 +240,7 @@ export function createCinemaShaders(ctx) {
   }
 
   function disableAll() {
-    for (const s of [cinemaStage, nvgStage, flirStage, crtStage]) {
+    for (const s of [cinemaStage, nvgStage, flirStage, crtStage, toonStage]) {
       if (s) s.enabled = false;
     }
     configureBloom(false);
@@ -219,10 +270,15 @@ export function createCinemaShaders(ctx) {
       name: 'ge_sensor_crt',
       fragmentShader: CRT_GLSL,
     }));
+    toonStage = stages.add(new Cesium.PostProcessStage({
+      name: 'ge_sensor_toon',
+      fragmentShader: TOON_GLSL,
+    }));
 
     nvgStage.enabled = false;
     flirStage.enabled = false;
     crtStage.enabled = false;
+    toonStage.enabled = false;
     cinemaStage.enabled = true;
     configureBloom(true);
 
@@ -252,11 +308,13 @@ export function createCinemaShaders(ctx) {
       const isNvg = currentMode === 'nvg';
       const isFlir = currentMode === 'flir';
       const isCrt = currentMode === 'crt';
+      const isToon = currentMode === 'toon';
 
       if (cinemaStage) cinemaStage.enabled = isNone;
       if (nvgStage) nvgStage.enabled = isNvg;
       if (flirStage) flirStage.enabled = isFlir;
       if (crtStage) crtStage.enabled = isCrt;
+      if (toonStage) toonStage.enabled = isToon;
 
       // Subtle bloom in default Cinema HD and NVG (desktop only)
       configureBloom(isNone || isNvg);

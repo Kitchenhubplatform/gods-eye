@@ -6,6 +6,7 @@ const LENS_META = {
   nvg:   { label: 'NVG Gece',     short: 'NVG',  desc: 'WebGL Gen3 yeşil fosfor gece görüşü ve tarama çizgisi' },
   flir:  { label: 'FLIR Termal',  short: 'FLIR', desc: 'WebGL Ironbow kızılötesi termal görüntüleme' },
   crt:   { label: 'CRT Taktik',   short: 'CRT',  desc: 'WebGL kromatik sapma ve taktik tarama çizgisi' },
+  toon:  { label: 'TOON Çizgi',    short: 'TOON', desc: 'WebGL cel-shading: kuantize bantlar, mürekkep kontur ve sıcak vinyet' },
   anime: { label: 'Anime',        short: 'ANM',  desc: 'Yüksek doygunluklu stilize çizim' },
   noir:  { label: 'Noir',         short: 'NOIR', desc: 'Yüksek kontrastlı siyah-beyaz sinema' },
   snow:  { label: 'Kar',          short: 'KAR',  desc: 'Soğuk yüksek pozlamalı arktik sensör' },
