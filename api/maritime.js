@@ -385,6 +385,44 @@ async function loadSanctionedVessels() {
   return sanctionsCache;
 }
 
+
+// Verified IAEA PRIS additions (new/under-construction or post-WRI-v1.3 commissioned plants).
+// Deduplicated against WRI GPPD by ~15 km proximity so operational plants never double-count.
+const IAEA_PRIS_ADDITIONS = [
+  ['IAEA-TR-AKKUYU', 'Akkuyu NGS (Gülnar / Mersin)', 'Turkey', 'TUR', 33.5411, 36.1444, 4800, 'İnşa / Devreye Alma', '4× VVER-1200', 'Akkuyu Nükleer A.Ş. (Rosatom)', 2025],
+  ['IAEA-AE-BARAKAH', 'Barakah NGS (Al Dhafra)', 'United Arab Emirates', 'ARE', 52.2636, 23.9696, 5600, 'İşletmede', '4× APR-1400', 'Nawah Energy / ENEC', 2020],
+  ['IAEA-EG-ELDABAA', 'El Dabaa NGS (Matruh)', 'Egypt', 'EGY', 28.4978, 31.0442, 4800, 'İnşa Halinde', '4× VVER-1200', 'NPPA / Rosatom', null],
+  ['IAEA-GB-HPC', 'Hinkley Point C', 'United Kingdom', 'GBR', -3.1280, 51.2089, 3260, 'İnşa Halinde', '2× EPR', 'EDF Energy / NNB GenCo', null],
+  ['IAEA-BD-ROOPPUR', 'Rooppur NGS (Pabna)', 'Bangladesh', 'BGD', 89.0472, 24.0667, 2400, 'İnşa / Devreye Alma', '2× VVER-1200', 'BAEC / Rosatom', null],
+  ['IAEA-BY-OSTROVETS', 'Belarusian (Ostrovets) NGS', 'Belarus', 'BLR', 26.0919, 54.7592, 2388, 'İşletmede', '2× VVER-1200', 'BelNPP', 2020],
+  ['IAEA-IR-BUSHEHR', 'Bushehr NGS', 'Iran', 'IRN', 50.8858, 28.8297, 1000, 'İşletmede', 'VVER-1000', 'NPPD / AEOI', 2011],
+  ['IAEA-AM-METSAMOR', 'Metsamor (Armenian) NGS', 'Armenia', 'ARM', 44.1489, 40.1808, 448, 'İşletmede', 'VVER-440', 'HAEK CJSC', 1980],
+  ['IAEA-BG-KOZLODUY', 'Kozloduy NGS', 'Bulgaria', 'BGR', 23.7706, 43.7461, 2000, 'İşletmede', '2× VVER-1000', 'Kozloduy NPP EAD', 1987],
+];
+
+async function buildNuclear() {
+  const energy = await buildEnergy();
+  const rows = [];
+  for (const r of energy.rows) {
+    // energy fields: ['id', 'name', 'lon', 'lat', 'mw', 'fuel', 'cc', 'country', 'owner', 'year']
+    if (r[5] !== 'Nuclear') continue;
+    rows.push([r[0], r[1], r[7] || '', r[6] || '', r[2], r[3], r[4], 'İşletmede', 'Nükleer Reaktör', r[8] || '', r[9] || null, 'WRI GPPD']);
+  }
+  for (const add of IAEA_PRIS_ADDITIONS) {
+    const [, , , , lon, lat] = add;
+    const dup = rows.some((x) => Math.abs(x[4] - lon) < 0.18 && Math.abs(x[5] - lat) < 0.18);
+    if (!dup) rows.push([...add, 'IAEA PRIS']);
+  }
+  return {
+    ok: true,
+    source: 'WRI GPPD + IAEA PRIS (doğrulanmış)',
+    fetchedAt: new Date().toISOString(),
+    count: rows.length,
+    fields: ['id', 'name', 'country', 'cc', 'lon', 'lat', 'mw', 'status', 'reactor', 'owner', 'year', 'src'],
+    rows,
+  };
+}
+
 async function landingIndex() {
   if (lpIndexCache.list && Date.now() - lpIndexCache.at < DETAIL_TTL) return lpIndexCache.list;
   const g = await getJSON(TG + '/landing-point/landing-point-geo.json', 12000);
@@ -455,6 +493,14 @@ export default async function handler(req, res) {
         fields: ['entNum', 'name', 'imo', 'callSign', 'vesselType', 'flag', 'program', 'owner'],
         rows,
       }, { 'cache-control': 'public, s-maxage=21600, stale-while-revalidate=86400' });
+    } catch (e) {
+      return send(res, 502, { ok: false, error: e?.message || String(e), count: 0, rows: [] }, { 'cache-control': 'no-store' });
+    }
+  }
+  if (mode === 'nuclear') {
+    try {
+      const body = await buildNuclear();
+      return send(res, 200, body, { 'cache-control': 'public, s-maxage=86400, stale-while-revalidate=604800' });
     } catch (e) {
       return send(res, 502, { ok: false, error: e?.message || String(e), count: 0, rows: [] }, { 'cache-control': 'no-store' });
     }

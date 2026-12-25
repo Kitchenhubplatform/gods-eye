@@ -7,6 +7,7 @@ import { createCablesLayer } from './cables.js';
 import { createIxpLayer } from './ixp.js';
 import { createPortsLayer } from './ports.js';
 import { createEnergyLayer } from './energy.js';
+import { createNuclearLayer } from './nuclear.js';
 
 export function register(ctx, registry) {
   const ais = createAisLayer(ctx);
@@ -140,5 +141,26 @@ export function register(ctx, registry) {
     getPosition: energy.getPosition,
     search: energy.search,
     count: energy.count,
+  });
+
+  const nuclear = createNuclearLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-nuclear',
+    group: 'maritime',
+    name: 'Küresel nükleer tesisler',
+    icon: '☢',
+    color: '#ffbe0b',
+    sourceBadge: 'WRI + IAEA',
+    reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+    defaultOn: false,
+    mobileDefault: false,
+    subHtml: nuclear.subHtml,
+    init: nuclear.init,
+    enable: nuclear.enable,
+    disable: nuclear.disable,
+    pick: nuclear.pick,
+    getPosition: nuclear.getPosition,
+    search: nuclear.search,
+    count: nuclear.count,
   });
 }
