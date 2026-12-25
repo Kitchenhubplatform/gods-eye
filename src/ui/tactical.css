@@ -1025,3 +1025,270 @@ html.tac-zen #tac-zen-reticle {
   width: 100%;
   transform: translateY(-50%);
 }
+
+/* Mobile globe parity: keep the bottom HUD compact so the Earth stays the hero. */
+@media (max-width: 768px) {
+  #tac-dock {
+    flex-wrap: wrap !important;
+    gap: 4px !important;
+    justify-content: center !important;
+    bottom: calc(46px + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: 0 !important;
+    overflow-x: visible !important;
+  }
+  #tac-dock .tac-btn {
+    min-height: 28px !important;
+    padding: 3px 7px !important;
+    font-size: 9px !important;
+    gap: 3px;
+  }
+  #tac-dock .tac-pill {
+    padding: 1px 4px;
+    font-size: 8px;
+  }
+  #hud {
+    min-height: 0 !important;
+    padding: 2px 8px !important;
+    font-size: 10px !important;
+  }
+}
+
+
+/* ==========================================================================
+   GOD'S EYE VIEW — CINEMA REALISM, WEBGL SHADER OVERRIDE & 1PX MINIMAL HUD
+   ========================================================================== */
+
+/* When real WebGL PostProcessStage GLSL shaders are active, disable legacy CSS filters
+   for nvg / flir / crt so there is zero double-filtering (CSS remains automatic fallback). */
+html.webgl-shaders-active #globe.nvg canvas,
+html.webgl-shaders-active #globe.flir canvas,
+html.webgl-shaders-active #globe.crt canvas {
+  filter: none !important;
+}
+
+/* Ultra-clean 1px hairline dark-glass topbar — >90% unobstructed 3D globe */
+#topbar {
+  height: 40px;
+  padding: 0 12px;
+  gap: 12px;
+  background: linear-gradient(180deg, rgba(4, 9, 16, 0.72), rgba(4, 9, 16, 0.36));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(148, 210, 255, 0.14);
+}
+#topbar .brand {
+  font-size: 12px;
+  letter-spacing: 0.2em;
+}
+#topbar #search {
+  max-width: 420px;
+}
+#topbar #search input {
+  padding: 5px 9px;
+  background: rgba(8, 18, 30, 0.52);
+  border: 1px solid rgba(148, 210, 255, 0.18);
+  font-size: 11px;
+}
+#topbar #search button {
+  padding: 0 11px;
+  font-size: 11px;
+}
+
+/* 1-click 3D Key button in topbar & panel */
+.key-btn {
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.32);
+  color: #7eeeff;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+}
+.key-btn:hover {
+  background: rgba(0, 229, 255, 0.18);
+  border-color: rgba(0, 229, 255, 0.65);
+  color: #fff;
+}
+.key-btn.active {
+  background: rgba(93, 255, 155, 0.12);
+  border-color: rgba(93, 255, 155, 0.48);
+  color: #5dff9b;
+}
+.inline-key-btn {
+  width: 100%;
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  color: #9beeff;
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.18s, border-color 0.18s;
+}
+.inline-key-btn:hover {
+  background: rgba(0, 229, 255, 0.18);
+  border-color: rgba(0, 229, 255, 0.6);
+  color: #fff;
+}
+
+/* Sleek dark-glass left panel & toggle (collapsed by default on load) */
+#panel {
+  top: 50px;
+  background: rgba(5, 10, 18, 0.78);
+  border: 1px solid rgba(148, 210, 255, 0.16);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+#panel-toggle {
+  top: 50px;
+  background: rgba(5, 10, 18, 0.66);
+  border: 1px solid rgba(148, 210, 255, 0.22);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Faint orbital crosshair in real mode */
+html.mode-real #reticle {
+  opacity: 0.18;
+}
+
+/* Ultra-clean 1px dark-glass bottom HUD & dock */
+#hud {
+  background: rgba(5, 10, 18, 0.56);
+  border: 1px solid rgba(148, 210, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+#ticker {
+  background: rgba(4, 8, 14, 0.76);
+  border-top: 1px solid rgba(148, 210, 255, 0.14);
+  backdrop-filter: blur(10px);
+}
+
+/* 1-click Photorealistic 3D Tiles Modal */
+#token-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(2, 6, 12, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+#token-modal[hidden] {
+  display: none;
+}
+#token-modal .tm-card {
+  width: min(460px, 100%);
+  background: rgba(7, 13, 22, 0.94);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  padding: 16px 18px;
+  color: #dbeeff;
+}
+#token-modal .tm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #00e5ff;
+  border-bottom: 1px solid rgba(148, 210, 255, 0.16);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+#token-modal .tm-head button {
+  background: none;
+  border: 0;
+  color: #8ba8be;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+#token-modal .tm-desc {
+  margin: 0 0 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #b8d3e6;
+}
+#token-modal .tm-link {
+  display: inline-block;
+  margin-bottom: 14px;
+  font-size: 11px;
+  color: #5dff9b;
+  text-decoration: none;
+  border-bottom: 1px dashed rgba(93, 255, 155, 0.5);
+}
+#token-modal .tm-link:hover {
+  color: #a6ffca;
+}
+#token-modal .tm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: #96b4c9;
+}
+#token-modal .tm-field input {
+  background: rgba(3, 8, 15, 0.85);
+  border: 1px solid rgba(148, 210, 255, 0.24);
+  color: #e8f5ff;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+#token-modal .tm-field input:focus {
+  border-color: #00e5ff;
+}
+#token-modal .tm-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+#token-modal .tm-primary {
+  flex: 1;
+  background: #00e5ff;
+  color: #02131c;
+  border: 0;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+#token-modal .tm-ghost {
+  background: transparent;
+  color: #9cb6c9;
+  border: 1px solid rgba(148, 210, 255, 0.24);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+#token-modal .tm-ghost:hover {
+  border-color: #ff4d5e;
+  color: #ff8c97;
+}
+
+@media (max-width: 768px) {
+  #topbar {
+    height: auto;
+    padding: 6px 8px;
+  }
+  #topbar .key-btn {
+    display: none;
+  }
+}

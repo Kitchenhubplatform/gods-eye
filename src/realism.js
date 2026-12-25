@@ -1,6 +1,6 @@
 // Hyper-Realism Layer: Free Global 3D Terrain (Esri WorldElevation3D) + Cesium World Terrain (ion),
-// Hi-Res Satellite Imagery + Reference Labels, Zero-Token Live OSM 3D Buildings (Overpass),
-// Google Photorealistic 3D Tiles (optional), Realistic Atmosphere, Sun/Night Lights, HDR/MSAA & Smooth Oblique Zoom.
+// Esri World Imagery Clarity (Maxar) + Reference Labels, Architectural Dark-Glass OSM 3D Buildings,
+// Google Photorealistic 3D Tiles (optional 1-click key), Vivid Rayleigh Atmosphere, Sun/Night Lights & Oblique Zoom.
 import * as Cesium from 'cesium';
 
 const LS_ION = 'ge.ionToken', LS_GOOGLE = 'ge.googleKey';
@@ -27,6 +27,25 @@ export function readTokens() {
   return { ion, google };
 }
 
+/** Save or clear user-provided Cesium ion / Google Maps keys in localStorage. */
+export function saveTokens({ ion, google } = {}) {
+  try {
+    if (ion !== undefined) {
+      const v = String(ion || '').trim();
+      if (v) localStorage.setItem(LS_ION, v);
+      else localStorage.removeItem(LS_ION);
+    }
+    if (google !== undefined) {
+      const v = String(google || '').trim();
+      if (v) localStorage.setItem(LS_GOOGLE, v);
+      else localStorage.removeItem(LS_GOOGLE);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const NIGHT_LIGHTS = () => new Cesium.UrlTemplateImageryProvider({
   url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
   maximumLevel: 8, credit: 'NASA Black Marble (GIBS/EOSDIS)',
@@ -40,20 +59,20 @@ export const LABELS_OVERLAY = () => new Cesium.UrlTemplateImageryProvider({
 
 export function makeBasemaps(tokens) {
   const maps = {
-    sat: {
-      label: 'Uydu HD',
-      make: () => new Cesium.UrlTemplateImageryProvider({
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        maximumLevel: 19,
-        credit: 'Esri, Maxar, Earthstar Geographics',
-      }),
-    },
     clarity: {
-      label: 'Uydu Net',
+      label: 'Uydu Clarity HD',
       make: () => new Cesium.UrlTemplateImageryProvider({
         url: 'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         maximumLevel: 19,
         credit: 'Esri World Imagery Clarity (Maxar)',
+      }),
+    },
+    sat: {
+      label: 'Uydu Standart',
+      make: () => new Cesium.UrlTemplateImageryProvider({
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maximumLevel: 19,
+        credit: 'Esri, Maxar, Earthstar Geographics',
       }),
     },
     dark: {
@@ -86,15 +105,21 @@ export function createRealism(ctx, tokens) {
   const scene = viewer.scene, globe = scene.globe;
   const hasTiles = !!(tokens.ion || tokens.google);
   const basemaps = makeBasemaps(tokens);
-  const state = { mode: 'real', basemap: null, night: true, tiles3d: hasTiles, sunNow: true, tilesActive: false, terrainReady: false };
+  const state = { mode: 'real', basemap: null, night: false, tiles3d: hasTiles, sunNow: true, tilesActive: false, terrainReady: false };
   let baseLayer = null, labelsLayer = null, nightLayer = null, tileset = null, tilesetLoading = null, geocoder = null;
 
   // Sharp HiDPI rendering + MSAA + smooth camera controller inertia
   try {
-    viewer.resolutionScale = LOW_POWER ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.75);
+    if (LOW_POWER) {
+      viewer.useBrowserRecommendedResolution = false;
+      const dpr = window.devicePixelRatio || 1;
+      viewer.resolutionScale = Math.min(dpr, 2) / dpr;
+    } else {
+      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.75);
+    }
     if (!LOW_POWER && typeof scene.msaaSamples === 'number') scene.msaaSamples = 4;
-    globe.maximumScreenSpaceError = LOW_POWER ? 2.2 : 1.35;
-    globe.tileCacheSize = LOW_POWER ? 120 : 280;
+    globe.maximumScreenSpaceError = LOW_POWER ? 1.5 : 1.25;
+    globe.tileCacheSize = LOW_POWER ? 200 : 320;
     const ctrl = scene.screenSpaceCameraController;
     ctrl.inertiaSpin = 0.92;
     ctrl.inertiaTranslate = 0.92;
@@ -119,7 +144,10 @@ export function createRealism(ctx, tokens) {
         viewer.terrainProvider = t;
         state.terrainReady = true;
         globe.depthTestAgainstTerrain = false; // keep OSINT markers visible above terrain
-        ctx.onStatus('ARAZİ · Cesium World 3D Terrain aktif', 'ok');
+        if (typeof scene.verticalExaggeration === 'number') {
+          scene.verticalExaggeration = state.mode === 'real' ? 1.35 : 1.0;
+        }
+        ctx.onStatus('ARAZİ · Cesium World 3D Terrain aktif (1.35× kabartma)', 'ok');
         ctx.requestRender();
         return;
       } catch (e) {
@@ -131,7 +159,10 @@ export function createRealism(ctx, tokens) {
       viewer.terrainProvider = esriTerrain;
       state.terrainReady = true;
       globe.depthTestAgainstTerrain = false;
-      ctx.onStatus('ARAZİ · Esri World 3D Elevation aktif (ücretsiz)', 'ok');
+      if (typeof scene.verticalExaggeration === 'number') {
+        scene.verticalExaggeration = state.mode === 'real' ? 1.35 : 1.0;
+      }
+      ctx.onStatus('ARAZİ · Esri World 3D Elevation aktif (1.35× kabartma)', 'ok');
       ctx.requestRender();
     } catch (e) {
       ctx.onStatus(`ARAZİ · 3D arazi alınamadı (${e.message || e})`, 'warn');
@@ -144,7 +175,7 @@ export function createRealism(ctx, tokens) {
   viewer.clock.clockStep = Cesium.ClockStep.SYSTEM_CLOCK;
   viewer.clock.shouldAnimate = true;
 
-  // === Zero-Token Live OSM 3D Buildings (Overpass API) ===
+  // === Zero-Token Architectural Dark-Glass OSM 3D Buildings (Overpass API) ===
   const osmBuildingsDs = new Cesium.CustomDataSource('osm-3d-buildings');
   viewer.dataSources.add(osmBuildingsDs);
   const loadedCells = new Set();
@@ -152,14 +183,21 @@ export function createRealism(ctx, tokens) {
   let buildingTimer = null;
   let buildingInflight = false;
 
-  function estimateBuildingHeight(tags = {}) {
+  function estimateBuildingHeight(tags = {}, id = 0) {
     const rawH = parseFloat(String(tags.height || '').replace(',', '.'));
     if (Number.isFinite(rawH) && rawH > 2 && rawH < 650) return rawH;
     const levels = parseFloat(String(tags['building:levels'] || '').replace(',', '.'));
-    if (Number.isFinite(levels) && levels > 0 && levels < 160) return levels * 3.4;
-    if (tags.building === 'apartments' || tags.building === 'office' || tags.building === 'commercial') return 18;
-    if (tags.building === 'house' || tags.building === 'detached') return 7.5;
-    return 12;
+    if (Number.isFinite(levels) && levels > 0 && levels < 160) return levels * 3.5;
+    // Deterministic realistic height variation per building ID
+    const jitter = ((Math.abs(Number(id) || 0) * 2654435761) % 100) / 100;
+    const b = String(tags.building || '').toLowerCase();
+    if (b === 'skyscraper' || b === 'tower') return 62 + jitter * 48;
+    if (b === 'office' || b === 'commercial' || b === 'hotel') return 22 + jitter * 26;
+    if (b === 'apartments' || b === 'residential') return 14 + jitter * 18;
+    if (b === 'hospital' || b === 'university' || b === 'public') return 16 + jitter * 14;
+    if (b === 'industrial' || b === 'warehouse' || b === 'retail') return 9 + jitter * 7;
+    if (b === 'house' || b === 'detached') return 6.5 + jitter * 4;
+    return 10 + jitter * 14;
   }
 
   async function fetchOsmBuildingsAround(lat, lon) {
@@ -169,7 +207,7 @@ export function createRealism(ctx, tokens) {
     loadedCells.add(cellKey);
     buildingInflight = true;
     try {
-      const q = `[out:json][timeout:7];way["building"](around:520,${lat.toFixed(5)},${lon.toFixed(5)});out geom 220;`;
+      const q = `[out:json][timeout:7];way["building"](around:560,${lat.toFixed(5)},${lon.toFixed(5)});out geom 240;`;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 7500);
       const r = await fetch(OVERPASS_URL, {
@@ -184,7 +222,7 @@ export function createRealism(ctx, tokens) {
       const els = Array.isArray(json?.elements) ? json.elements : [];
 
       // Keep total entity count bounded for 60fps
-      if (osmBuildingsDs.entities.values.length > 520) {
+      if (osmBuildingsDs.entities.values.length > 560) {
         osmBuildingsDs.entities.removeAll();
         seenBuildingIds.clear();
         loadedCells.clear();
@@ -200,11 +238,14 @@ export function createRealism(ctx, tokens) {
         }
         if (coords.length < 6) continue;
         seenBuildingIds.add(el.id);
-        const h = estimateBuildingHeight(el.tags);
-        const isTall = h >= 28;
-        const fill = isTall
-          ? Cesium.Color.fromCssColorString('#94b8d8').withAlpha(0.72)
-          : Cesium.Color.fromCssColorString('#c8d4e0').withAlpha(0.68);
+        const h = estimateBuildingHeight(el.tags, el.id);
+        // Sleek architectural dark-glass / tactical-lit palette by height tier
+        let fillCss = '#1c2c3d', fillAlpha = 0.78, outCss = '#4b6b88', outAlpha = 0.34;
+        if (h >= 34) {
+          fillCss = '#0e243d'; fillAlpha = 0.88; outCss = '#38bdf8'; outAlpha = 0.58;
+        } else if (h >= 16) {
+          fillCss = '#152e48'; fillAlpha = 0.83; outCss = '#5da9d9'; outAlpha = 0.44;
+        }
         osmBuildingsDs.entities.add({
           id: `osm-bldg-${el.id}`,
           polygon: {
@@ -213,9 +254,9 @@ export function createRealism(ctx, tokens) {
             extrudedHeight: h,
             heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
             extrudedHeightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
-            material: fill,
+            material: Cesium.Color.fromCssColorString(fillCss).withAlpha(fillAlpha),
             outline: true,
-            outlineColor: Cesium.Color.fromCssColorString('#4a6b8a').withAlpha(0.35),
+            outlineColor: Cesium.Color.fromCssColorString(outCss).withAlpha(outAlpha),
             closeTop: true,
             closeBottom: false,
           },
@@ -237,14 +278,13 @@ export function createRealism(ctx, tokens) {
     }
     const carto = viewer.camera.positionCartographic;
     const h = carto?.height ?? 1e7;
-    if (h > 4800) {
+    if (h > 6500) {
       osmBuildingsDs.show = false;
       return;
     }
     osmBuildingsDs.show = true;
     clearTimeout(buildingTimer);
     buildingTimer = setTimeout(() => {
-      // Pick center of screen if possible, else camera nadir
       let lat = Cesium.Math.toDegrees(carto.latitude);
       let lon = Cesium.Math.toDegrees(carto.longitude);
       try {
@@ -257,17 +297,21 @@ export function createRealism(ctx, tokens) {
         }
       } catch { /* use nadir */ }
       fetchOsmBuildingsAround(lat, lon);
-    }, 550);
+    }, 500);
   }
 
   function tuneBaseLayer() {
     if (!baseLayer) return;
-    const isSat = state.basemap === 'sat' || state.basemap === 'clarity' || state.basemap === 'bing';
-    if (state.mode === 'real' && isSat) {
+    if (state.mode === 'real' && state.basemap === 'clarity') {
+      baseLayer.brightness = 1.03;
+      baseLayer.contrast = 1.18;
+      baseLayer.saturation = 1.22;
+      baseLayer.gamma = 0.94;
+    } else if (state.mode === 'real' && (state.basemap === 'sat' || state.basemap === 'bing')) {
       baseLayer.brightness = 1.04;
-      baseLayer.contrast = 1.14;
-      baseLayer.saturation = 1.16;
-      baseLayer.gamma = 0.96;
+      baseLayer.contrast = 1.16;
+      baseLayer.saturation = 1.18;
+      baseLayer.gamma = 0.95;
     } else {
       baseLayer.brightness = 1.0;
       baseLayer.contrast = 1.0;
@@ -280,8 +324,8 @@ export function createRealism(ctx, tokens) {
     const want = state.mode === 'real' && (state.basemap === 'sat' || state.basemap === 'clarity');
     if (want && !labelsLayer) {
       labelsLayer = viewer.imageryLayers.addImageryProvider(LABELS_OVERLAY());
-      labelsLayer.alpha = 0.78;
-      labelsLayer.brightness = 1.1;
+      labelsLayer.alpha = 0.62;
+      labelsLayer.brightness = 1.06;
     }
     if (labelsLayer) {
       labelsLayer.show = want;
@@ -290,7 +334,7 @@ export function createRealism(ctx, tokens) {
   }
 
   async function setBasemap(key) {
-    if (!basemaps[key]) key = 'sat';
+    if (!basemaps[key]) key = 'clarity';
     state.basemap = key;
     let provider;
     try {
@@ -300,10 +344,11 @@ export function createRealism(ctx, tokens) {
       if (key === 'bing') {
         delete basemaps.bing;
         if (!tokens.google) { geocoder = null; state.tiles3d = false; }
-        ctx.onStatus(`ION · token reddedildi (${e?.message || e}); ücretsiz Esri HD moduna geçildi`, 'err');
-        ctx.toast('Cesium ion token geçersiz — Esri HD uydu görüntüsüne geçildi');
+        ctx.onStatus(`ION · token reddedildi (${e?.message || e}); ücretsiz Esri Clarity HD moduna geçildi`, 'err');
+        ctx.toast('Cesium ion token geçersiz — Esri Clarity HD uydu görüntüsüne geçildi');
         ctx.onBasemapsChanged?.();
       }
+      if (key !== 'clarity') return setBasemap('clarity');
       if (key !== 'sat') return setBasemap('sat');
       return;
     }
@@ -322,8 +367,8 @@ export function createRealism(ctx, tokens) {
       nightLayer = viewer.imageryLayers.addImageryProvider(NIGHT_LIGHTS());
       nightLayer.dayAlpha = 0.0;
       nightLayer.nightAlpha = 1.0;
-      nightLayer.brightness = 1.85;
-      nightLayer.contrast = 1.25;
+      nightLayer.brightness = 1.9;
+      nightLayer.contrast = 1.28;
     }
     if (nightLayer) {
       nightLayer.show = want;
@@ -338,37 +383,40 @@ export function createRealism(ctx, tokens) {
     document.documentElement.classList.toggle('mode-real', real);
     document.documentElement.classList.toggle('mode-tactical', !real);
 
-    globe.enableLighting = real;
+    // Vivid daytime satellite Earth on every device; night shading activates when user toggles night lights.
+    globe.enableLighting = real && state.night;
     globe.dynamicAtmosphereLighting = real;
     globe.dynamicAtmosphereLightingFromSun = real;
-    globe.showGroundAtmosphere = real || !LOW_POWER;
-    globe.atmosphereLightIntensity = real ? 13.5 : 6;
-    globe.baseColor = real ? Cesium.Color.fromCssColorString('#081728') : Cesium.Color.fromCssColorString('#04070b');
+    globe.showGroundAtmosphere = true;
+    globe.atmosphereLightIntensity = real ? 16.5 : 6.0;
+    globe.baseColor = real ? Cesium.Color.fromCssColorString('#051224') : Cesium.Color.fromCssColorString('#03060a');
     if (typeof scene.verticalExaggeration === 'number') {
-      scene.verticalExaggeration = real ? 1.15 : 1.0;
+      scene.verticalExaggeration = real ? (state.terrainReady ? 1.35 : 1.25) : 1.0;
     }
 
-    // Realistic atmospheric Rayleigh/Mie scattering glow
+    // Vivid blue Rayleigh atmospheric limb glow & orbital scattering
     if (scene.skyAtmosphere) {
       scene.skyAtmosphere.show = true;
-      scene.skyAtmosphere.atmosphereLightIntensity = real ? 14.0 : 6.0;
-      scene.skyAtmosphere.saturationShift = real ? 0.08 : -0.15;
-      scene.skyAtmosphere.brightnessShift = real ? 0.03 : -0.05;
-      scene.skyAtmosphere.hueShift = real ? -0.02 : 0.0;
+      scene.skyAtmosphere.atmosphereLightIntensity = real ? 18.0 : 6.0;
+      scene.skyAtmosphere.atmosphereRayleighScaleHeight = 10000;
+      scene.skyAtmosphere.atmosphereMieScaleHeight = 3200;
+      scene.skyAtmosphere.saturationShift = real ? 0.14 : -0.15;
+      scene.skyAtmosphere.brightnessShift = real ? 0.05 : -0.05;
+      scene.skyAtmosphere.hueShift = real ? -0.015 : 0.0;
     }
 
     scene.skyBox.show = true;
     scene.sun.show = real;
     scene.moon.show = real;
+    if (typeof scene.sunBloom === 'boolean') scene.sunBloom = real && !LOW_POWER;
     scene.fog.enabled = true;
-    scene.fog.density = real ? 1.4e-4 : 0.9e-4;
+    scene.fog.density = real ? 1.1e-4 : 0.9e-4;
     scene.fog.screenSpaceErrorFactor = 2.0;
-    scene.fog.minimumBrightness = real ? 0.06 : 0.02;
+    scene.fog.minimumBrightness = real ? 0.05 : 0.02;
 
     if (scene.highDynamicRangeSupported) {
-      scene.highDynamicRange = real && !LOW_POWER;
+      scene.highDynamicRange = real;
     }
-    scene.postProcessStages.bloom.enabled = false;
 
     // Keep day/night terminator crisp from orbit through low altitude
     globe.lightingFadeOutDistance = real ? 6.5e7 : Cesium.Math.PI_OVER_TWO * 6356752;
@@ -376,7 +424,7 @@ export function createRealism(ctx, tokens) {
     globe.nightFadeOutDistance = real ? 8.0e5 : Cesium.Math.PI_OVER_TWO * 6356752;
     globe.nightFadeInDistance = real ? 9.0e7 : 5 * Cesium.Math.PI_OVER_TWO * 6356752;
 
-    const wantBase = real ? (tokens.ion ? 'bing' : 'sat') : 'dark';
+    const wantBase = real ? (tokens.ion ? 'bing' : 'clarity') : 'dark';
     if (state.basemap == null || ctx.autoBasemap) setBasemap(wantBase).catch(() => {});
     else {
       tuneBaseLayer();
@@ -427,17 +475,10 @@ export function createRealism(ctx, tokens) {
     else if (h > OFF_ABOVE) active = false;
     if (tileset) tileset.show = active;
     globe.show = !active;
-
-    // Cross-fade Black Marble night lights smoothly so cities stay sharp at low altitude
-    if (nightLayer) nightLayer.alpha = Math.min(1, Math.max(0, (h - 90e3) / (650e3 - 90e3)));
-    // Soften reference labels at very low street level so satellite detail dominates
-    if (labelsLayer) labelsLayer.alpha = h < 8000 ? 0.48 : 0.78;
-
-    const wantShadows = active && !LOW_POWER && h < 25e3 && state.mode === 'real';
-    if (viewer.shadows !== wantShadows) {
-      viewer.shadows = wantShadows;
-      if (wantShadows) {
-        const sm = scene.shadowMap;
+    if (active && !LOW_POWER) {
+      viewer.shadows = true;
+      const sm = scene.shadowMap;
+      if (sm) {
         sm.softShadows = true;
         sm.darkness = 0.35;
         sm.size = 2048;
@@ -465,7 +506,6 @@ export function createRealism(ctx, tokens) {
     if (rect) return viewer.camera.flyTo({ ...opts, destination: rect });
     const in3dReal = scene.mode === Cesium.SceneMode.SCENE3D && state.mode === 'real';
     if (in3dReal && alt <= 8e4) {
-      // Dramatic oblique 3D dive so terrain relief & 3D buildings stand out
       const h = hasTiles && state.tiles3d
         ? Math.max(850, Math.min(alt, 2400))
         : Math.max(1200, Math.min(alt, 18000));
@@ -484,7 +524,7 @@ export function createRealism(ctx, tokens) {
     state, hasTiles, basemaps, tokens, get geocoder() { return geocoder; },
     setMode: applyMode, setBasemap, flyTo,
     setAutoBasemap(v) { ctx.autoBasemap = v; },
-    setNight(v) { state.night = v; applyNight(); ctx.requestRender(); },
+    setNight(v) { state.night = !!v; globe.enableLighting = state.mode === 'real' && state.night; applyNight(); ctx.requestRender(); },
     setTiles(v) { state.tiles3d = v; updateTiles(); ctx.requestRender(); },
     useGoogleGeocoder() { return !!geocoder; },
   };

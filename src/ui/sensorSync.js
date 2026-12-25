@@ -1,30 +1,23 @@
-// 3D / 2D / 2.5D ViewMode <-> Sensor Filter (NVG / FLIR / CRT / Noir / Anime / Snow) synchronization.
-const LENS_META = Object.freeze({
-  none:  { key: 'none',  label: 'Normal' },
-  nvg:   { key: 'nvg',   label: 'NVG' },
-  flir:  { key: 'flir',  label: 'FLIR' },
-  crt:   { key: 'crt',   label: 'CRT' },
-  anime: { key: 'anime', label: 'Anime' },
-  noir:  { key: 'noir',  label: 'Noir' },
-  snow:  { key: 'snow',  label: 'Kar' },
-});
+// Tactical Sensor Synchronizer — binds real WebGL PostProcessStage shaders (cinemaShaders)
+// with graceful CSS filter fallback, synced across 3D / 2D / 2.5D view morphs, panel, Cmd+K & voice.
+
+const LENS_META = {
+  none:  { label: 'Sinematik HD', short: 'HD',   desc: 'WebGL sinematik netlik, filmik kontrast ve bloom' },
+  nvg:   { label: 'NVG Gece',     short: 'NVG',  desc: 'WebGL Gen3 yeşil fosfor gece görüşü ve tarama çizgisi' },
+  flir:  { label: 'FLIR Termal',  short: 'FLIR', desc: 'WebGL Ironbow kızılötesi termal görüntüleme' },
+  crt:   { label: 'CRT Taktik',   short: 'CRT',  desc: 'WebGL kromatik sapma ve taktik tarama çizgisi' },
+  anime: { label: 'Anime',        short: 'ANM',  desc: 'Yüksek doygunluklu stilize çizim' },
+  noir:  { label: 'Noir',         short: 'NOIR', desc: 'Yüksek kontrastlı siyah-beyaz sinema' },
+  snow:  { label: 'Kar',          short: 'KAR',  desc: 'Soğuk yüksek pozlamalı arktik sensör' },
+};
 
 export function createSensorSync(ctx) {
   let currentLens = 'none';
   const listeners = new Set();
 
   function readActiveLensFromDom() {
-    const activeBtn = document.querySelector('#lens button.on[data-l], button.on[data-l]');
-    if (activeBtn?.dataset?.l && LENS_META[activeBtn.dataset.l]) {
-      return activeBtn.dataset.l;
-    }
-    const globe = document.getElementById('globe');
-    if (globe) {
-      for (const key of Object.keys(LENS_META)) {
-        if (key !== 'none' && globe.classList.contains(key)) return key;
-      }
-    }
-    return 'none';
+    const btn = document.querySelector('button[data-l].on');
+    return (btn && btn.dataset.l && LENS_META[btn.dataset.l]) ? btn.dataset.l : 'none';
   }
 
   function applyLensClass(lensKey) {
@@ -37,6 +30,12 @@ export function createSensorSync(ctx) {
       }
     }
     document.documentElement.dataset.sensor = key;
+
+    // Drive real WebGL PostProcessStage shaders when available
+    if (ctx.cinemaShaders?.isActive?.()) {
+      ctx.cinemaShaders.setMode(key);
+    }
+
     document.querySelectorAll('button[data-l]').forEach((b) => {
       const on = b.dataset.l === key;
       b.classList.toggle('on', on);
