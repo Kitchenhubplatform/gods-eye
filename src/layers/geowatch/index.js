@@ -10,6 +10,7 @@
 import {
   buildQuakes, buildGdacs, buildFirms, buildTsunamiVolcano, buildAirQuality, GDACS_TYPES, toTurkeyTime,
 } from './pipeline.js';
+import { registerWeather4d } from './weather4d.js';
 
 const SRC_LABEL = { AFAD: 'AFAD', KANDILLI: 'Kandilli', EMSC: 'EMSC' };
 const ALERT_COLOR = { Red: '#ff2a45', Orange: '#ff9a1f', Green: '#3ddc84' };
@@ -96,6 +97,7 @@ export function register(ctx, registry) {
       const p = pos(e.lat, e.lon);
       const pt = st.points.add({
         position: p, pixelSize: magSize(m), color: magColor(m, ageH),
+        scaleByDistance: new Cesium.NearFarScalar(8.0e5, 1.0, 2.0e7, 0.34),
         outlineColor: e.turkey ? css('#00e5ff', 0.95) : css('#ffffff', 0.35), outlineWidth: e.turkey ? 1.5 : (m >= 4.5 ? 1.5 : 0),
         id: { kind: 'gw-quake', key: e.id }, show: st.enabled, disableDepthTestDistance: 0,
       });
@@ -103,6 +105,7 @@ export function register(ctx, registry) {
       if (m >= 4) {
         halo = st.halo.add({
           position: p, pixelSize: magSize(m) + 12, color: css(m >= 5 ? '#ff2a45' : '#ff6a3d', 0.18),
+          scaleByDistance: new Cesium.NearFarScalar(8.0e5, 1.0, 2.0e7, 0.28),
           outlineColor: css('#ff2a45', 0.7), outlineWidth: 1.5, id: { kind: 'gw-quake', key: e.id }, show: st.enabled,
         });
       }
@@ -203,6 +206,7 @@ export function register(ctx, registry) {
       const p = pos(e.lat, e.lon);
       const pt = st.points.add({
         position: p, pixelSize: e.alertLevel === 'Red' ? 18 : strong ? 14 : 8,
+        scaleByDistance: new Cesium.NearFarScalar(8.0e5, 1.0, 2.0e7, 0.36),
         color: css(col, strong ? 0.85 : 0.55), outlineColor: css('#0b1118', 0.9), outlineWidth: 1.5,
         id: { kind: 'gw-gdacs', key: e.id }, show: st.enabled,
       });
@@ -686,4 +690,7 @@ export function register(ctx, registry) {
       return out;
     },
   });
+
+  registerWeather4d(ctx, registry);
+
 }
