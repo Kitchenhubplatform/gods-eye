@@ -9,6 +9,7 @@ const SQK_TTL_MS     = 15 * 1000;       // 15 sec
 const ROUTE_TTL_MS   = 60 * 60 * 1000;  // 1 hour
 const WX_TTL_MS      = 5 * 60 * 1000;   // 5 min
 const AURORA_TTL_MS  = 10 * 60 * 1000;  // 10 min
+const GPSJAM_TTL_MS  = 30 * 60 * 1000;  // 30 min
 
 const ROUTE_CACHE_MAX = 500;
 
@@ -29,6 +30,7 @@ const cache = {
   sqk:      { data: null, expiresAt: 0 },
   wx:       { data: null, expiresAt: 0 },
   aurora:   { data: null, expiresAt: 0 },
+  gpsjam:   { data: null, expiresAt: 0 },
   routes:   new Map(), // callsign -> { data, expiresAt }
 };
 
@@ -593,6 +595,242 @@ async function getAuroraOval(errors) {
   }
 }
 
+
+// ── 7. Live GPS / GNSS Jamming (GPSJam.org daily H3 resolution-4 ADS-B NACp/NIC data) ──
+// Pure-JS H3 resolution-4 cellToLatLng (Uber H3 Apache-2.0 icosahedral face-IJK tables, zero npm deps).
+const H3_BASE_CELLS = [[1,1,0,0,0],[2,1,1,0,0],[1,0,0,0,0],[2,1,0,0,0],[0,2,0,0,1],[1,1,1,0,0],[1,0,0,1,0],[2,0,0,0,0],[0,1,0,0,0],[2,0,1,0,0],[1,0,1,0,0],[1,0,1,1,0],[3,1,0,0,0],[3,1,1,0,0],[11,2,0,0,1],[4,1,0,0,0],[0,0,0,0,0],[6,0,1,0,0],[0,0,0,1,0],[2,0,1,1,0],[7,0,0,1,0],[2,0,0,1,0],[0,1,1,0,0],[6,0,0,1,0],[10,2,0,0,1],[6,0,0,0,0],[3,0,0,0,0],[11,1,0,0,0],[4,1,1,0,0],[3,0,1,0,0],[0,0,1,1,0],[4,0,0,0,0],[5,0,1,0,0],[0,0,1,0,0],[7,0,1,0,0],[11,1,1,0,0],[7,0,0,0,0],[10,1,0,0,0],[12,2,0,0,1],[6,1,0,1,0],[7,1,0,1,0],[4,0,0,1,0],[3,0,0,1,0],[3,0,1,1,0],[4,0,1,0,0],[6,1,0,0,0],[11,0,0,0,0],[8,0,0,1,0],[5,0,0,1,0],[14,2,0,0,1],[5,0,0,0,0],[12,1,0,0,0],[10,1,1,0,0],[4,0,1,1,0],[12,1,1,0,0],[7,1,0,0,0],[11,0,1,0,0],[10,0,0,0,0],[13,2,0,0,1],[10,0,0,1,0],[11,0,0,1,0],[9,0,1,0,0],[8,0,1,0,0],[6,2,0,0,1],[8,0,0,0,0],[9,0,0,1,0],[14,1,0,0,0],[5,1,0,1,0],[16,0,1,1,0],[8,1,0,1,0],[5,1,0,0,0],[12,0,0,0,0],[7,2,0,0,1],[12,0,1,0,0],[10,0,1,0,0],[9,0,0,0,0],[13,1,0,0,0],[16,0,0,1,0],[15,0,1,1,0],[15,0,1,0,0],[16,0,1,0,0],[14,1,1,0,0],[13,1,1,0,0],[5,2,0,0,1],[8,1,0,0,0],[14,0,0,0,0],[9,1,0,1,0],[14,0,0,1,0],[17,0,0,1,0],[12,0,0,1,0],[16,0,0,0,0],[17,0,1,1,0],[15,0,0,1,0],[16,1,0,1,0],[9,1,0,0,0],[15,0,0,0,0],[13,0,0,0,0],[8,2,0,0,1],[13,0,1,0,0],[17,1,0,1,0],[19,0,1,0,0],[14,0,1,0,0],[19,0,1,1,0],[17,0,1,0,0],[13,0,0,1,0],[17,0,0,0,0],[16,1,0,0,0],[9,2,0,0,1],[15,1,0,1,0],[15,1,0,0,0],[18,0,1,1,0],[18,0,0,1,0],[19,0,0,1,0],[17,1,0,0,0],[19,0,0,0,0],[18,0,1,0,0],[18,1,0,1,0],[19,2,0,0,1],[19,1,0,0,0],[18,0,0,0,0],[19,1,0,1,0],[18,1,0,0,0]];
+const H3_FACE_CENTER = [[0.21993077914,0.658369178027,0.719847537893],[-0.21392348345,0.147817182955,0.965601793521],[0.109262527878,-0.481195157287,0.869777512129],[0.742856730159,-0.359394167828,0.564800593652],[0.811253470914,0.344895323764,0.472138773641],[-0.105549814961,0.979445729641,0.171887461001],[-0.807540757997,0.15335524859,0.569526199488],[-0.284614806979,-0.864408097265,0.414479255247],[0.740562147385,-0.667329956457,-0.078983764633],[0.851230398647,0.472234378858,-0.228913738869],[-0.740562147385,0.667329956457,0.078983764633],[-0.851230398647,-0.472234378858,0.228913738869],[0.105549814961,-0.979445729641,-0.171887461001],[0.807540757997,-0.15335524859,-0.569526199488],[0.284614806979,0.864408097265,-0.414479255247],[-0.742856730159,0.359394167828,-0.564800593652],[-0.811253470914,-0.344895323764,-0.472138773641],[-0.21993077914,-0.658369178027,-0.719847537893],[0.21392348345,-0.147817182955,-0.965601793521],[-0.109262527878,0.481195157287,-0.869777512129]];
+const H3_FACE_AZ0 = [5.619958268524,5.760339081714,0.780213654393,0.43046936398,6.130269123335,2.692877706531,2.982963003477,3.53291200279,3.49430500426,3.0032141695,5.93047295651,0.13837848409,0.448714947059,0.158629650113,5.891865957979,2.71112328961,3.294508837434,3.804819692245,3.664438879055,2.361378999196];
+const H3_FACE_NEIGHBORS = [[[0,0,0,0,0],[4,2,0,2,1],[1,2,2,0,5],[5,0,2,2,3]],[[1,0,0,0,0],[0,2,0,2,1],[2,2,2,0,5],[6,0,2,2,3]],[[2,0,0,0,0],[1,2,0,2,1],[3,2,2,0,5],[7,0,2,2,3]],[[3,0,0,0,0],[2,2,0,2,1],[4,2,2,0,5],[8,0,2,2,3]],[[4,0,0,0,0],[3,2,0,2,1],[0,2,2,0,5],[9,0,2,2,3]],[[5,0,0,0,0],[10,2,2,0,3],[14,2,0,2,3],[0,0,2,2,3]],[[6,0,0,0,0],[11,2,2,0,3],[10,2,0,2,3],[1,0,2,2,3]],[[7,0,0,0,0],[12,2,2,0,3],[11,2,0,2,3],[2,0,2,2,3]],[[8,0,0,0,0],[13,2,2,0,3],[12,2,0,2,3],[3,0,2,2,3]],[[9,0,0,0,0],[14,2,2,0,3],[13,2,0,2,3],[4,0,2,2,3]],[[10,0,0,0,0],[5,2,2,0,3],[6,2,0,2,3],[15,0,2,2,3]],[[11,0,0,0,0],[6,2,2,0,3],[7,2,0,2,3],[16,0,2,2,3]],[[12,0,0,0,0],[7,2,2,0,3],[8,2,0,2,3],[17,0,2,2,3]],[[13,0,0,0,0],[8,2,2,0,3],[9,2,0,2,3],[18,0,2,2,3]],[[14,0,0,0,0],[9,2,2,0,3],[5,2,0,2,3],[19,0,2,2,3]],[[15,0,0,0,0],[16,2,0,2,1],[19,2,2,0,5],[10,0,2,2,3]],[[16,0,0,0,0],[17,2,0,2,1],[15,2,2,0,5],[11,0,2,2,3]],[[17,0,0,0,0],[18,2,0,2,1],[16,2,2,0,5],[12,0,2,2,3]],[[18,0,0,0,0],[19,2,0,2,1],[17,2,2,0,5],[13,0,2,2,3]],[[19,0,0,0,0],[15,2,0,2,1],[18,2,2,0,5],[14,0,2,2,3]]];
+const H3_RES0_U_GNOMONIC = 0.381966011250105;
+const H3_RSQRT7_4 = 1 / 49; // (1/sqrt(7))^4
+const H3_SIN60 = 0.8660254037844386;
+const H3_UNIT_VECS = [
+  [0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1],
+  [1, 0, 0], [1, 0, 1], [1, 1, 0],
+];
+const H3_ROT_CW_DIGIT = [0, 5, 3, 1, 6, 4, 2];
+
+function h3IjkNorm(c) {
+  const m = Math.min(c[0], c[1], c[2]);
+  c[0] -= m; c[1] -= m; c[2] -= m;
+}
+function h3DownAp7(c) {
+  const i = c[0], j = c[1], k = c[2];
+  c[0] = 3 * i + k; c[1] = i + 3 * j; c[2] = j + 3 * k;
+  h3IjkNorm(c);
+}
+function h3DownAp7r(c) {
+  const i = c[0], j = c[1], k = c[2];
+  c[0] = 3 * i + j; c[1] = 3 * j + k; c[2] = i + 3 * k;
+  h3IjkNorm(c);
+}
+function h3Rot60ccw(c) {
+  const i = c[0], j = c[1], k = c[2];
+  c[0] = i + k; c[1] = i + j; c[2] = j + k;
+  h3IjkNorm(c);
+}
+function h3Rot60cw(c) {
+  const i = c[0], j = c[1], k = c[2];
+  c[0] = i + j; c[1] = j + k; c[2] = i + k;
+  h3IjkNorm(c);
+}
+
+function h3Res4ToLatLon(hexStr) {
+  try {
+    const h = BigInt('0x' + hexStr);
+    const res = Number((h >> 52n) & 0xfn);
+    const baseCell = Number((h >> 45n) & 0x7fn);
+    if (res !== 4 || baseCell < 0 || baseCell >= 122) return null;
+
+    const digits = [
+      Number((h >> 42n) & 7n),
+      Number((h >> 39n) & 7n),
+      Number((h >> 36n) & 7n),
+      Number((h >> 33n) & 7n),
+    ];
+
+    const bc = H3_BASE_CELLS[baseCell];
+    const isPent = bc[4] === 1;
+    let leading = 0;
+    for (let d = 0; d < 4; d++) {
+      if (digits[d] !== 0) { leading = digits[d]; break; }
+    }
+    if (isPent && leading === 5) {
+      for (let d = 0; d < 4; d++) digits[d] = H3_ROT_CW_DIGIT[digits[d]];
+      leading = 4;
+    }
+
+    let face = bc[0];
+    const c = [bc[1], bc[2], bc[3]];
+    const possibleOverage = !(!isPent && c[0] === 0 && c[1] === 0 && c[2] === 0);
+
+    for (let r = 1; r <= 4; r++) {
+      if (r & 1) h3DownAp7(c); else h3DownAp7r(c);
+      const uv = H3_UNIT_VECS[digits[r - 1]];
+      c[0] += uv[0]; c[1] += uv[1]; c[2] += uv[2];
+      h3IjkNorm(c);
+    }
+
+    if (possibleOverage && c[0] + c[1] + c[2] > 98) {
+      let quad;
+      if (c[2] > 0) {
+        if (c[1] > 0) quad = 3;
+        else {
+          quad = 2;
+          if (isPent && leading === 4) {
+            c[0] -= 98;
+            h3Rot60cw(c);
+            c[0] += 98;
+            h3IjkNorm(c);
+          }
+        }
+      } else {
+        quad = 1;
+      }
+      const orient = H3_FACE_NEIGHBORS[face][quad];
+      face = orient[0];
+      for (let t = 0; t < orient[4]; t++) h3Rot60ccw(c);
+      c[0] += orient[1] * 49;
+      c[1] += orient[2] * 49;
+      c[2] += orient[3] * 49;
+      h3IjkNorm(c);
+    }
+
+    const i = c[0] - c[2];
+    const j = c[1] - c[2];
+    const vx = i - 0.5 * j;
+    const vy = j * H3_SIN60;
+
+    let r = Math.hypot(vx, vy);
+    const p = H3_FACE_CENTER[face];
+    let x = p[0], y = p[1], z = p[2];
+    if (r > 1e-12) {
+      const theta0 = Math.atan2(vy, vx);
+      r = Math.atan(r * H3_RSQRT7_4 * H3_RES0_U_GNOMONIC);
+      const az = H3_FACE_AZ0[face] - theta0;
+      let nx = -p[2] * p[0], ny = -p[2] * p[1], nz = 1 - p[2] * p[2];
+      const nLen = Math.hypot(nx, ny, nz);
+      nx /= nLen; ny /= nLen; nz /= nLen;
+      const ex = ny * p[2] - nz * p[1];
+      const ey = nz * p[0] - nx * p[2];
+      const ez = nx * p[1] - ny * p[0];
+      const ca = Math.cos(az), sa = Math.sin(az);
+      const dx = ca * nx + sa * ex;
+      const dy = ca * ny + sa * ey;
+      const dz = ca * nz + sa * ez;
+      const cr = Math.cos(r), sr = Math.sin(r);
+      x = cr * p[0] + sr * dx;
+      y = cr * p[1] + sr * dy;
+      z = cr * p[2] + sr * dz;
+    }
+    const lat = Math.asin(Math.max(-1, Math.min(1, z))) * (180 / Math.PI);
+    const lon = Math.atan2(y, x) * (180 / Math.PI);
+    return [Math.round(lat * 100) / 100, Math.round(lon * 100) / 100];
+  } catch {
+    return null;
+  }
+}
+
+async function getGpsJamming(errors) {
+  const now = Date.now();
+  if (cache.gpsjam.data && now < cache.gpsjam.expiresAt) {
+    return { ...cache.gpsjam.data, cached: true };
+  }
+
+  let latestDate = null;
+  try {
+    const mRes = await fetchWithTimeout('https://gpsjam.org/data/manifest.csv', 12000, {
+      headers: { 'user-agent': 'gods-eye-osint/1.0 (aerosat-gpsjam)' },
+    });
+    if (!mRes.ok) throw new Error(`HTTP ${mRes.status}`);
+    const lines = (await mRes.text()).trim().split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = lines[i].match(/^(\d{4}-\d{2}-\d{2}),/);
+      if (m) { latestDate = m[1]; break; }
+    }
+  } catch (e) {
+    errors.push(`gpsjam-manifest: ${e.message}`);
+  }
+
+  if (!latestDate) {
+    if (cache.gpsjam.data) return { ...cache.gpsjam.data, cached: true, stale: true };
+    return {
+      source: 'GPSJam.org (ADS-B NACp/NIC)',
+      date: null,
+      totalScanned: 0,
+      count: 0,
+      highCount: 0,
+      mediumCount: 0,
+      cells: [],
+    };
+  }
+
+  const cells = [];
+  let totalScanned = 0;
+  let highCount = 0;
+  let mediumCount = 0;
+
+  try {
+    const cRes = await fetchWithTimeout(`https://gpsjam.org/data/${latestDate}-h3_4.csv`, 18000, {
+      headers: { 'user-agent': 'gods-eye-osint/1.0 (aerosat-gpsjam)' },
+    });
+    if (!cRes.ok) throw new Error(`HTTP ${cRes.status}`);
+    const rows = (await cRes.text()).trim().split(/\r?\n/);
+    for (let i = 1; i < rows.length; i++) {
+      const line = rows[i];
+      if (!line) continue;
+      const c1 = line.indexOf(',');
+      const c2 = line.indexOf(',', c1 + 1);
+      if (c1 < 0 || c2 < 0) continue;
+      const hex = line.slice(0, c1).trim();
+      const g = parseInt(line.slice(c1 + 1, c2), 10) || 0;
+      const b = parseInt(line.slice(c2 + 1), 10) || 0;
+      const tot = g + b;
+      if (tot < 1) continue;
+      totalScanned++;
+      if (b < 2) continue;
+      const ratio = b / tot;
+      if (ratio < 0.02) continue;
+      const ll = h3Res4ToLatLon(hex);
+      if (!ll) continue;
+      const severity = ratio >= 0.10 ? 'high' : 'medium';
+      if (severity === 'high') highCount++;
+      else mediumCount++;
+      cells.push({
+        h: hex,
+        lat: ll[0],
+        lon: ll[1],
+        g,
+        b,
+        r: Math.round(ratio * 1000) / 10,
+        s: severity,
+      });
+    }
+  } catch (e) {
+    errors.push(`gpsjam-csv: ${e.message}`);
+    if (cache.gpsjam.data) return { ...cache.gpsjam.data, cached: true, stale: true };
+  }
+
+  cells.sort((a, b) => (a.s === b.s ? (b.b - a.b) || (b.r - a.r) : (a.s === 'high' ? -1 : 1)));
+  const capped = cells.length > 900 ? cells.slice(0, 900) : cells;
+
+  const data = {
+    source: 'GPSJam.org (ADS-B NACp/NIC H3-4)',
+    date: latestDate,
+    totalScanned,
+    count: capped.length,
+    highCount,
+    mediumCount,
+    cells: capped,
+  };
+
+  if (capped.length > 0) {
+    cache.gpsjam = { data, expiresAt: now + GPSJAM_TTL_MS };
+  }
+  return { ...data, cached: false };
+}
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     return send(res, 204, '', CORS_HEADERS);
@@ -648,6 +886,14 @@ export default async function handler(req, res) {
       return send(res, 200, { ok: true, time: Math.floor(Date.now() / 1000), latencyMs: Date.now() - t0, ...aurora, errors }, {
         ...CORS_HEADERS,
         'cache-control': 'public, s-maxage=600, stale-while-revalidate=1200',
+      });
+    }
+
+    if (kind === 'gpsjam') {
+      const gpsjam = await getGpsJamming(errors);
+      return send(res, 200, { ok: true, time: Math.floor(Date.now() / 1000), latencyMs: Date.now() - t0, ...gpsjam, errors }, {
+        ...CORS_HEADERS,
+        'cache-control': 'public, s-maxage=1800, stale-while-revalidate=3600',
       });
     }
 

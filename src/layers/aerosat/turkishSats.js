@@ -40,6 +40,14 @@ function classifyMission(id, name) {
   return 'Türk Uydusu';
 }
 
+function classifyCategory(id, name, isIss) {
+  if (isIss || id === '25544') return 'station';
+  const u = name.toUpperCase();
+  if (u.includes('TURKSAT') || u.includes('TÜRKSAT')) return 'comms';
+  if (u.includes('GOKTURK') || u.includes('GÖKTÜRK') || u.includes('IMECE') || u.includes('İMECE') || u.includes('RASAT') || u.includes('BILSAT')) return 'eo';
+  return 'iot';
+}
+
 function orbitClass(altKm) {
   if (altKm == null) return '—';
   if (altKm < 2000) return 'LEO';
@@ -83,6 +91,7 @@ function parseFilteredTLE(text, outMap) {
         rec,
         isIss,
         role: classifyMission(id, name),
+        cat: classifyCategory(id, name, isIss),
         prominent: isIss || (KNOWN_NORAD.get(id)?.prominent ?? false),
         epoch: parseTleEpoch(l1),
         inclinationDeg: rec.inclo * (180 / Math.PI),
@@ -106,6 +115,7 @@ export function registerTurkishSats(ctx, registry) {
   const satMap = new Map(); // noradId -> record
   let layerEnabled = false;
   let showOrbits = true;
+  let categoryFilter = 'all'; // 'all' | 'comms' | 'eo' | 'iot' | 'station'
   let propTimer = null;
   let lastVia = 'proxy';
 
@@ -247,13 +257,19 @@ export function registerTurkishSats(ctx, registry) {
       const isSel = sel?.kind === PICK_KIND && sel.key === s.id;
       s.pt.position = pos;
       s.pt.color = isSel ? Cesium.Color.WHITE : satColor(s);
-      s.pt.show = true;
+      const matchCat = categoryFilter === 'all' || s.cat === categoryFilter;
+      s.pt.show = matchCat;
       if (s.lbl) {
         s.lbl.position = pos;
-        s.lbl.show = true;
+        s.lbl.show = matchCat;
       }
     }
 
+    let vis = 0;
+    for (const s of satMap.values()) {
+      if (s.pt?.show) vis++;
+    }
+    registry.setCount(LAYER_ID, vis);
     if (sel?.kind === PICK_KIND) ctx.selection?.renderInfo();
     ctx.requestRender();
   }
@@ -340,6 +356,16 @@ export function registerTurkishSats(ctx, registry) {
   }
 
   function wireControls() {
+    const catSel = document.getElementById('aerosat-trsat-cat');
+    if (catSel && !catSel.dataset.bound) {
+      catSel.dataset.bound = '1';
+      catSel.value = categoryFilter;
+      catSel.addEventListener('change', () => {
+        categoryFilter = catSel.value;
+        stepPositions();
+        redrawOrbits();
+      });
+    }
     const chk = document.getElementById('aerosat-trsat-orbits');
     if (chk && !chk.dataset.bound) {
       chk.dataset.bound = '1';
@@ -370,7 +396,14 @@ export function registerTurkishSats(ctx, registry) {
     mobileDefault: false,
     refreshMs: 2 * 60 * 60 * 1000, // 2h CelesTrak policy
     subHtml: `
-      <label><input type="checkbox" id="aerosat-trsat-orbits" checked /><span>Yörünge çizgileri (SGP4) & GEO izi</span></label>
+      <select id="aerosat-trsat-cat" aria-label="Uydu görev kategorisi">
+        <option value="all">Tümü (Tüm Görev Sınıfları)</option>
+        <option value="comms">Haberleşme (TÜRKSAT GEO)</option>
+        <option value="eo">Keşif &amp; Gözlem (GÖKTÜRK/İMECE/RASAT)</option>
+        <option value="iot">IoT &amp; Küp Uydu (Plan-S / Fergani)</option>
+        <option value="station">Uzay İstasyonu (ISS)</option>
+      </select>
+      <label><input type="checkbox" id="aerosat-trsat-orbits" checked /><span>Yörünge çizgileri (SGP4) &amp; GEO izi</span></label>
     `,
     init() {
       wireControls();
