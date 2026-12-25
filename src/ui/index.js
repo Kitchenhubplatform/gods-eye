@@ -5,6 +5,7 @@ import { createCyberDrawer } from './cyberDrawer.js';
 import { createNearbyScanner } from './nearby.js';
 import { createSensorSync } from './sensorSync.js';
 import { createCommandPalette } from './commandPalette.js';
+import { createSceneControls } from './sceneShare.js';
 
 let mounted = false;
 
@@ -33,6 +34,12 @@ export function initTacticalUI(ctx, registry, cyberStore) {
       <span>⚡ SİBER</span>
       <span class="tac-pill" id="tac-cyber-count">0</span>
     </button>
+    <button type="button" class="tac-btn" id="tac-btn-share" title="Mevcut 3D kamera açısını ve sensör modunu tek bağlantıyla paylaş">
+      <span>🔗 SAHNE</span>
+    </button>
+    <button type="button" class="tac-btn" id="tac-btn-zen" title="Harita Odaklı Temiz Görünüm (H tuşu)">
+      <span>▣ ODAK</span>
+    </button>
     <span class="tac-sensor-pill" id="tac-sensor-pill" hidden></span>
   `;
   document.body.appendChild(dock);
@@ -42,6 +49,15 @@ export function initTacticalUI(ctx, registry, cyberStore) {
   const btnNearby = dock.querySelector('#tac-btn-nearby');
   const countPill = dock.querySelector('#tac-cyber-count');
   const sensorPill = dock.querySelector('#tac-sensor-pill');
+  const btnShare = dock.querySelector('#tac-btn-share');
+  const btnZen = dock.querySelector('#tac-btn-zen');
+
+  const sceneCtrls = createSceneControls(ctx, {
+    sensorSync,
+    onZenChange: (isZen) => btnZen?.classList.toggle('active', isZen),
+  });
+  btnShare?.addEventListener('click', () => sceneCtrls.shareScene());
+  btnZen?.addEventListener('click', () => sceneCtrls.toggleZen());
 
   cyberDrawer = createCyberDrawer(ctx, cyberStore, {
     onToggle: (isOpen) => {

@@ -24,6 +24,8 @@ export function createCyberDrawer(ctx, store, opts = {}) {
   let activeTab = 'outages'; // 'outages' | 'kev' | 'threats' | 'bgp' | 'sources'
   let bgpQuery = '';
   let bgpState = null; // { loading, data, error }
+  let reconQuery = '';
+  let reconState = null; // { loading, data, error }
 
   const drawer = document.createElement('aside');
   drawer.id = 'tac-cyber-drawer';
@@ -44,6 +46,7 @@ export function createCyberDrawer(ctx, store, opts = {}) {
       <button type="button" class="tac-tab on" data-tab="outages">Kesintiler</button>
       <button type="button" class="tac-tab" data-tab="kev">CISA KEV</button>
       <button type="button" class="tac-tab" data-tab="threats">Tehditler</button>
+      <button type="button" class="tac-tab" data-tab="recon">OSINT Keşif</button>
       <button type="button" class="tac-tab" data-tab="bgp">BGP / ASN</button>
       <button type="button" class="tac-tab" data-tab="sources">Kaynaklar</button>
     </div>
@@ -227,6 +230,107 @@ export function createCyberDrawer(ctx, store, opts = {}) {
           if (ctx.selection) ctx.selection.select('cyber-threat', m.id, true);
           else ctx.flyTo(m.lat, m.lon, 6e5);
         });
+      });
+    } else if (activeTab === "recon") {
+      let reconHtml = "";
+      if (reconState?.loading) {
+        reconHtml = `<div class="tac-lookup-box">Canlı OSINT keşfi yürütülüyor (DNS · TLS · HTTP · RDAP · BGP): <b>${escapeHtml(reconQuery)}</b>…</div>`;
+      } else if (reconState?.error) {
+        reconHtml = `<div class="tac-lookup-box err">${escapeHtml(reconState.error)}</div>`;
+      } else if (reconState?.data) {
+        const r = reconState.data;
+        const geoTxt = r.geo ? [r.geo.city, r.geo.country || r.geo.countryCode].filter(Boolean).join(", ") : "Konum yok";
+        const dnsRows = Object.entries(r.dns || {})
+          .filter(([, arr]) => Array.isArray(arr) && arr.length)
+          .map(([k, arr]) => `<div class="tac-recon-row"><span class="tac-recon-key">${escapeHtml(k)}</span><div class="tac-recon-vals">${arr.map((v) => `<code>${escapeHtml(v)}</code>`).join("")}</div></div>`)
+          .join("");
+        const tlsCard = r.tls
+          ? `<div class="tac-card">
+              <div class="tac-card-top"><span class="tac-card-title">SSL / TLS Sertifikası</span><span class="tac-badge ${(r.tls.daysLeft ?? 99) < 20 ? "tac-badge-crit" : "tac-badge-live"}">${escapeHtml(r.tls.protocol || "TLS")} · ${r.tls.daysLeft != null ? r.tls.daysLeft + " gün" : "Aktif"}</span></div>
+              <div class="tac-card-meta"><span>İhraççı: <b>${escapeHtml(r.tls.issuer)}</b></span><span>CN: <code>${escapeHtml(r.tls.subject)}</code></span></div>
+              ${r.tls.sans?.length ? `<div class="tac-prefix-row">${r.tls.sans.slice(0, 8).map((s) => `<code>${escapeHtml(s)}</code>`).join("")}</div>` : ""}
+            </div>`
+          : "";
+        const httpCard = r.http
+          ? `<div class="tac-card">
+              <div class="tac-card-top"><span class="tac-card-title">HTTP Güvenlik Başlıkları</span><span class="tac-badge ${r.http.score >= 80 ? "tac-badge-live" : r.http.score >= 60 ? "tac-badge-warn" : "tac-badge-crit"}">HTTP ${r.http.status} · NOT ${escapeHtml(r.http.grade)}</span></div>
+              <div class="tac-card-meta"><span>Sunucu: <b>${escapeHtml(r.http.server)}</b></span></div>
+              <div class="tac-prefix-row">
+                <code class="${r.http.checks.hsts ? "tac-ok" : "tac-miss"}">HSTS ${r.http.checks.hsts ? "✓" : "✗"}</code>
+                <code class="${r.http.checks.csp ? "tac-ok" : "tac-miss"}">CSP ${r.http.checks.csp ? "✓" : "✗"}</code>
+                <code class="${r.http.checks.xFrame ? "tac-ok" : "tac-miss"}">X-Frame ${r.http.checks.xFrame ? "✓" : "✗"}</code>
+                <code class="${r.http.checks.xContentType ? "tac-ok" : "tac-miss"}">NoSniff ${r.http.checks.xContentType ? "✓" : "✗"}</code>
+                <code class="${r.http.checks.referrer ? "tac-ok" : "tac-miss"}">Referrer ${r.http.checks.referrer ? "✓" : "✗"}</code>
+              </div>
+            </div>`
+          : "";
+        const rdapCard = r.rdap
+          ? `<div class="tac-card">
+              <div class="tac-card-top"><span class="tac-card-title">WHOIS / RDAP Kaydı</span><span class="tac-badge tac-badge-open">${escapeHtml(r.rdap.country || "RDAP")}</span></div>
+              <div class="tac-card-meta"><span>Kayıt: <b>${escapeHtml(r.rdap.registrar || r.rdap.handle || "—")}</b></span>${r.rdap.created ? `<span>Açılış: ${escapeHtml(String(r.rdap.created).slice(0, 10))}</span>` : ""}${r.rdap.expires ? `<span>Bitiş: ${escapeHtml(String(r.rdap.expires).slice(0, 10))}</span>` : ""}</div>
+            </div>`
+          : "";
+
+        reconHtml = `
+          <div class="tac-lookup-box ok">
+            <div class="tac-lookup-head">
+              <span><b>${escapeHtml(r.target)}</b> ${r.primaryIp ? `· <code>${escapeHtml(r.primaryIp)}</code>` : ""}</span>
+              <span class="tac-badge tac-badge-live">${r.latencyMs || 0} ms</span>
+            </div>
+            <div class="tac-lookup-meta">
+              ASN: <b>${escapeHtml(r.bgp?.primaryAsn || "—")}</b> · ${escapeHtml(r.bgp?.holder || r.geo?.isp || "—")}<br/>
+              Konum: ${escapeHtml(geoTxt)} ${r.geo ? '<button type="button" class="tac-mini-btn" id="tac-recon-fly">⌖ 3D Odaklan</button>' : ""}
+            </div>
+          </div>
+          ${tlsCard}
+          ${httpCard}
+          ${dnsRows ? `<div class="tac-card"><div class="tac-card-top"><span class="tac-card-title">DNS Kayıtları (Cloudflare DoH)</span><span class="tac-badge tac-badge-live">CANLI</span></div>${dnsRows}</div>` : ""}
+          ${rdapCard}
+        `;
+      }
+
+      bodyEl.innerHTML = `
+        <div class="tac-section-title">Canlı Siber OSINT Keşif Araç Kutusu</div>
+        <form class="tac-bgp-form" id="tac-recon-form">
+          <input type="text" id="tac-recon-input" value="${escapeHtml(reconQuery)}" placeholder="turkiye.gov.tr, cloudflare.com veya 1.1.1.1…" autocomplete="off" spellcheck="false" />
+          <button type="submit" class="tac-mini-btn primary">Tara</button>
+        </form>
+        <div class="tac-quick-chips">
+          <button type="button" class="tac-chip" data-rq="turkiye.gov.tr">turkiye.gov.tr</button>
+          <button type="button" class="tac-chip" data-rq="cloudflare.com">cloudflare.com</button>
+          <button type="button" class="tac-chip" data-rq="github.com">github.com</button>
+          <button type="button" class="tac-chip" data-rq="1.1.1.1">1.1.1.1</button>
+        </div>
+        ${reconHtml || '<div class="tac-empty">Herhangi bir alan adı veya genel IPv4 girin: DNS (DoH), canlı SSL/TLS sertifika analizi, HTTP güvenlik başlıkları, RDAP/WHOIS ve 3D konum/BGP anında sorgulanır.</div>'}
+      `;
+
+      const runRecon = async (val) => {
+        const q = String(val || "").trim();
+        if (!q) return;
+        reconQuery = q;
+        reconState = { loading: true, data: null, error: null };
+        render();
+        try {
+          const res = await fetch(`/api/cyber?recon=${encodeURIComponent(q)}`);
+          const json = await res.json();
+          reconState = res.ok && json.ok
+            ? { loading: false, data: json, error: null }
+            : { loading: false, data: null, error: json.error || `HTTP ${res.status}` };
+        } catch (err) {
+          reconState = { loading: false, data: null, error: err?.message || "Ağ hatası" };
+        }
+        render();
+      };
+
+      const form = bodyEl.querySelector("#tac-recon-form");
+      const inp = bodyEl.querySelector("#tac-recon-input");
+      form?.addEventListener("submit", (e) => { e.preventDefault(); runRecon(inp?.value); });
+      bodyEl.querySelectorAll("[data-rq]").forEach((ch) => {
+        ch.addEventListener("click", () => runRecon(ch.dataset.rq));
+      });
+      bodyEl.querySelector("#tac-recon-fly")?.addEventListener("click", () => {
+        const g = reconState?.data?.geo;
+        if (g && g.lat != null) ctx.flyTo(g.lat, g.lon, 65_000);
       });
     } else if (activeTab === 'bgp') {
       const tr = data.ripestat?.latest;

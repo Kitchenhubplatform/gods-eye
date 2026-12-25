@@ -1,3 +1,4 @@
+import tls from "node:tls";
 import { send, fetchWithTimeout } from './_util.js';
 
 // Verified real-world ISO-2 country geographic centroids for IODA outage & C2 fallback mapping.
@@ -655,8 +656,261 @@ async function buildPayload() {
   };
 }
 
+
+// === OSIRIS-Inspired Live OSINT Recon Engine (DNS DoH + RDAP/WHOIS + Live TLS Cert + HTTP Security Headers + BGP/Geo) ===
+const reconCache = new Map();
+const RECON_TTL_MS = 5 * 60 * 1000;
+const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/i;
+const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+
+function isPrivateIpv4(ip) {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+async function queryDoH(name, type) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${encodeURIComponent(type)}`, {
+      headers: { Accept: "application/dns-json" },
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return Array.isArray(j?.Answer)
+      ? j.Answer.map((a) => ({ name: a.name, ttl: a.TTL, data: String(a.data || "").replace(/^"|"$/g, "") }))
+      : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function fetchRdap(target, isIp) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 5500);
+  try {
+    const url = isIp
+      ? `https://rdap.org/ip/${encodeURIComponent(target)}`
+      : `https://rdap.org/domain/${encodeURIComponent(target)}`;
+    const r = await fetch(url, { headers: { Accept: "application/rdap+json, application/json" }, signal: ctrl.signal });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const events = {};
+    for (const ev of j.events || []) {
+      if (ev.eventAction && ev.eventDate) events[ev.eventAction] = ev.eventDate;
+    }
+    let registrar = "";
+    for (const ent of j.entities || []) {
+      if ((ent.roles || []).includes("registrar")) {
+        const vcard = ent.vcardArray?.[1] || [];
+        const fn = vcard.find((x) => x[0] === "fn");
+        registrar = fn?.[3] || ent.handle || "";
+        break;
+      }
+    }
+    return {
+      handle: j.handle || j.ldhName || target,
+      name: j.name || j.ldhName || target,
+      country: j.country || "",
+      registrar: registrar || j.name || "",
+      status: (j.status || []).slice(0, 6),
+      created: events.registration || events["last changed"] || null,
+      expires: events.expiration || null,
+      nameservers: (j.nameservers || []).map((ns) => ns.ldhName).filter(Boolean).slice(0, 6),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function inspectTlsCert(host) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => { if (!settled) { settled = true; resolve(val); } };
+    const timer = setTimeout(() => { try { sock.destroy(); } catch {} done(null); }, 4000);
+    let sock;
+    try {
+      sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false }, () => {
+        clearTimeout(timer);
+        try {
+          const cert = sock.getPeerCertificate(false);
+          const protocol = sock.getProtocol?.() || "";
+          const cipher = sock.getCipher?.()?.name || "";
+          sock.end();
+          if (!cert || !cert.subject) return done(null);
+          const validToMs = cert.valid_to ? Date.parse(cert.valid_to) : NaN;
+          const daysLeft = Number.isFinite(validToMs) ? Math.round((validToMs - Date.now()) / 86400000) : null;
+          const sans = String(cert.subjectaltname || "")
+            .split(",")
+            .map((s) => s.trim().replace(/^DNS:/i, ""))
+            .filter(Boolean)
+            .slice(0, 14);
+          done({
+            subject: cert.subject.CN || host,
+            issuer: cert.issuer?.O || cert.issuer?.CN || "Bilinmiyor",
+            validFrom: cert.valid_from || null,
+            validTo: cert.valid_to || null,
+            daysLeft,
+            protocol,
+            cipher,
+            fingerprint256: cert.fingerprint256 || "",
+            sans,
+          });
+        } catch {
+          done(null);
+        }
+      });
+      sock.on("error", () => { clearTimeout(timer); done(null); });
+    } catch {
+      clearTimeout(timer);
+      done(null);
+    }
+  });
+}
+
+async function inspectHttpHeaders(host) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const r = await fetch(`https://${host}/`, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: { "User-Agent": "GodsEye-OSINT-Recon/1.0" },
+    });
+    const h = (k) => r.headers.get(k) || "";
+    const checks = {
+      hsts: !!h("strict-transport-security"),
+      csp: !!h("content-security-policy"),
+      xFrame: !!h("x-frame-options"),
+      xContentType: !!h("x-content-type-options"),
+      referrer: !!h("referrer-policy"),
+    };
+    const score = Object.values(checks).filter(Boolean).length * 20;
+    const grade = score >= 80 ? "A" : score >= 60 ? "B" : score >= 40 ? "C" : "D";
+    return {
+      status: r.status,
+      finalUrl: r.url || `https://${host}/`,
+      server: h("server") || "Gizli / Belirtilmemiş",
+      poweredBy: h("x-powered-by") || "",
+      checks,
+      score,
+      grade,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function handleOsintRecon(rawInput) {
+  const target = String(rawInput || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/[\/?#].*$/, "")
+    .replace(/:\d+$/, "");
+
+  const isIp = IPV4_RE.test(target);
+  const isDomain = !isIp && DOMAIN_RE.test(target) && !/(?:\.local|\.internal|\.lan|\.home|localhost)$/i.test(target);
+  if (!isIp && !isDomain) {
+    return { ok: false, error: "Geçerli bir alan adı (ör. turkiye.gov.tr) veya genel IPv4 adresi girin." };
+  }
+  if (isIp && isPrivateIpv4(target)) {
+    return { ok: false, error: "Özel / yerel ağ IP adresleri sorgulanamaz." };
+  }
+
+  const now = Date.now();
+  const hit = reconCache.get(target);
+  if (hit && now - hit.at < RECON_TTL_MS) {
+    return { ...hit.data, fromCache: true };
+  }
+
+  const started = Date.now();
+  let dns = {};
+  let primaryIp = isIp ? target : null;
+
+  if (isDomain) {
+    const [a, aaaa, mx, ns, txt, cname] = await Promise.all([
+      queryDoH(target, "A"),
+      queryDoH(target, "AAAA"),
+      queryDoH(target, "MX"),
+      queryDoH(target, "NS"),
+      queryDoH(target, "TXT"),
+      queryDoH(target, "CNAME"),
+    ]);
+    dns = {
+      A: a.map((x) => x.data).slice(0, 8),
+      AAAA: aaaa.map((x) => x.data).slice(0, 6),
+      MX: mx.map((x) => x.data).slice(0, 6),
+      NS: ns.map((x) => x.data).slice(0, 6),
+      TXT: txt.map((x) => x.data).slice(0, 6),
+      CNAME: cname.map((x) => x.data).slice(0, 4),
+    };
+    primaryIp = dns.A.find((ip) => IPV4_RE.test(ip) && !isPrivateIpv4(ip)) || null;
+  } else {
+    const rev = target.split(".").reverse().join(".") + ".in-addr.arpa";
+    const ptr = await queryDoH(rev, "PTR");
+    dns = { PTR: ptr.map((x) => x.data).slice(0, 4) };
+  }
+
+  const [rdap, tlsInfo, httpInfo, bgpInfo] = await Promise.all([
+    fetchRdap(target, isIp),
+    isDomain ? inspectTlsCert(target) : Promise.resolve(null),
+    isDomain ? inspectHttpHeaders(target) : Promise.resolve(null),
+    primaryIp ? handleRipeLookup(primaryIp).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const data = {
+    ok: true,
+    target,
+    kind: isIp ? "ip" : "domain",
+    primaryIp,
+    latencyMs: Date.now() - started,
+    fetchedAt: new Date().toISOString(),
+    dns,
+    rdap,
+    tls: tlsInfo,
+    http: httpInfo,
+    bgp: bgpInfo?.ok ? bgpInfo : null,
+    geo: bgpInfo?.geo || null,
+  };
+
+  if (reconCache.size > 48) {
+    const oldest = reconCache.keys().next().value;
+    if (oldest) reconCache.delete(oldest);
+  }
+  reconCache.set(target, { at: Date.now(), data });
+  return { ...data, fromCache: false };
+}
+
 export default async function handler(req, res) {
   const urlObj = new URL(req.url || "/api/cyber", "http://localhost");
+  const recon = (req.query?.recon || urlObj.searchParams.get("recon") || "").trim();
+  if (recon) {
+    try {
+      const result = await handleOsintRecon(recon);
+      return send(res, result.ok ? 200 : 400, result, {
+        "cache-control": "public, max-age=180, s-maxage=300",
+      });
+    } catch (err) {
+      return send(res, 502, { ok: false, error: err?.message || String(err) });
+    }
+  }
   const lookup = (req.query?.lookup || urlObj.searchParams.get("lookup") || "").trim();
   if (lookup) {
     try {

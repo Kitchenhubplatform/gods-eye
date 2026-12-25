@@ -813,3 +813,109 @@ html.has-ticker #ge-health-bar {
     display: none !important;
   }
 }
+
+/* Mobile topbar search fix: prevent #search input collapsing behind GİT button */
+@media (max-width: 768px) {
+  #topbar #search {
+    flex: 1 0 155px !important;
+    min-width: 155px !important;
+  }
+  #topbar #search input {
+    min-width: 96px !important;
+  }
+}
+
+/* OSIRIS-Inspired Live OSINT Recon Toolkit rows & security header pills */
+.tac-recon-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 6px;
+  font-size: 11px;
+}
+.tac-recon-key {
+  min-width: 42px;
+  font-weight: 700;
+  color: #f4c430;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+.tac-recon-vals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.tac-recon-vals code {
+  word-break: break-all;
+  font-size: 10.5px;
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.18);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.tac-prefix-row code.tac-ok {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.1);
+}
+.tac-prefix-row code.tac-miss {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+/* God's Eye View & OSIRIS Map-First Zen Mode (95% clear 3D globe) */
+html.tac-zen #panel,
+html.tac-zen #ge-alert-btn,
+html.tac-zen #ge-alert-drawer,
+html.tac-zen #ge-health-bar,
+html.tac-zen #ticker,
+html.tac-zen #hud,
+html.tac-zen #info,
+html.tac-zen .tac-drawer {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(8px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+html.tac-zen #topbar {
+  opacity: 0.25;
+  transition: opacity 0.22s ease;
+}
+html.tac-zen #topbar:hover {
+  opacity: 1;
+}
+html.tac-zen #tac-dock {
+  bottom: 14px !important;
+  opacity: 0.72;
+}
+html.tac-zen #tac-dock:hover {
+  opacity: 1;
+}
+
+/* One-Click Target Camera Lock Pill */
+.tac-lock-pill {
+  position: fixed;
+  top: calc(54px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  background: rgba(6, 12, 20, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 229, 255, 0.42);
+  color: #e6f7ff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.tac-lock-pill.locked {
+  border-color: #f4c430;
+  color: #f4c430;
+  background: rgba(24, 18, 4, 0.92);
+}
