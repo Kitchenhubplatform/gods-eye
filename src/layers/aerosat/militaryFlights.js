@@ -1,11 +1,15 @@
 // AeroSat Layer 1: Military & Emergency Squawk (7500/7600/7700) Aircraft
-// Data sources: /api/flights?kind=mil (adsb.lol + adsb.fi) & /api/space?kind=sqk (global emergency squawks)
+// Sprint 2: Observed Live Trails + adsbdb Real Origin→Destination Great-Circle Routes
+// Data sources: /api/flights?kind=mil (adsb.lol + adsb.fi), /api/space?kind=sqk, /api/space?kind=route (adsbdb.com)
 
 const EMERGENCY_SQUAWKS = Object.freeze({
   '7500': { label: '7500 · UÇAK KAÇIRMA', short: '7500 HIJACK', color: '#ff2a45' },
   '7600': { label: '7600 · TELSİZ ARIZASI', short: '7600 COMM', color: '#ff5e3a' },
   '7700': { label: '7700 · GENEL ACİL DURUM', short: '7700 EMERG', color: '#ff1e56' },
 });
+
+const TRAIL_MAX_POINTS = 20;
+const TRAIL_MAX_AGE_MS = 30 * 60 * 1000; // 30 min
 
 function makeMilIcon(isEmergency) {
   const c = document.createElement('canvas');
@@ -15,7 +19,6 @@ function makeMilIcon(isEmergency) {
   g.translate(24, 24);
 
   if (isEmergency) {
-    // High-visibility emergency halo ring
     g.strokeStyle = 'rgba(255, 30, 86, 0.95)';
     g.lineWidth = 2.6;
     g.beginPath();
@@ -28,7 +31,6 @@ function makeMilIcon(isEmergency) {
     g.fill();
   }
 
-  // Delta-wing tactical jet silhouette pointing north (0 deg)
   g.fillStyle = isEmergency ? '#ff2a45' : '#ff9f1c';
   g.strokeStyle = isEmergency ? '#ffffff' : '#241400';
   g.lineWidth = 1.4;
@@ -82,6 +84,54 @@ function normDirectAdsb(acList, sourceTag) {
   return rows;
 }
 
+function sanitizeCallsign(raw) {
+  const cs = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return /^[A-Z0-9]{2,10}$/.test(cs) ? cs : '';
+}
+
+function normalizeDirectRoute(json, callsign) {
+  const fr = json?.response?.flightroute;
+  if (!fr || !fr.origin || !fr.destination) return { ok: true, found: false, callsign };
+  const oLat = Number(fr.origin.latitude);
+  const oLon = Number(fr.origin.longitude);
+  const dLat = Number(fr.destination.latitude);
+  const dLon = Number(fr.destination.longitude);
+  if (![oLat, oLon, dLat, dLon].every(Number.isFinite)) {
+    return { ok: true, found: false, callsign };
+  }
+  return {
+    ok: true,
+    found: true,
+    callsign: fr.callsign || callsign,
+    callsignIata: fr.callsign_iata || '',
+    airline: fr.airline ? {
+      name: fr.airline.name || '',
+      iata: fr.airline.iata || '',
+      icao: fr.airline.icao || '',
+      country: fr.airline.country || '',
+    } : null,
+    origin: {
+      icao: fr.origin.icao_code || '',
+      iata: fr.origin.iata_code || '',
+      name: fr.origin.name || '',
+      municipality: fr.origin.municipality || '',
+      country: fr.origin.country_name || fr.origin.country_iso_name || '',
+      lat: oLat,
+      lon: oLon,
+    },
+    destination: {
+      icao: fr.destination.icao_code || '',
+      iata: fr.destination.iata_code || '',
+      name: fr.destination.name || '',
+      municipality: fr.destination.municipality || '',
+      country: fr.destination.country_name || fr.destination.country_iso_name || '',
+      lat: dLat,
+      lon: dLon,
+    },
+    source: 'adsbdb.com',
+  };
+}
+
 export function registerMilitaryFlights(ctx, registry) {
   const { Cesium, scene, fmt, timeStr, escapeHtml, RELIABILITY } = ctx;
   const LAYER_ID = 'aerosat-mil';
@@ -92,9 +142,20 @@ export function registerMilitaryFlights(ctx, registry) {
 
   const billboards = scene.primitives.add(new Cesium.BillboardCollection({ scene }));
   const labels = scene.primitives.add(new Cesium.LabelCollection({ scene }));
-  const records = new Map(); // icao -> { ...fields, bb, lbl }
+  const trailLines = scene.primitives.add(new Cesium.PolylineCollection());
+  const routeLines = scene.primitives.add(new Cesium.PolylineCollection());
+  const routePoints = scene.primitives.add(new Cesium.PointPrimitiveCollection());
+  const routeLabels = scene.primitives.add(new Cesium.LabelCollection({ scene }));
+
+  const records = new Map();       // icao -> { ...fields, bb, lbl }
+  const trailHistory = new Map();  // icao -> [{ lon, lat, alt, ts }]
+  const routeCache = new Map();    // callsign -> route result
+  const routeInflight = new Map(); // callsign -> Promise
 
   let filterMode = 'all'; // 'all' | 'mil' | 'sqk'
+  let showAllTrails = false;
+  let selectedIcao = null;
+  let activeRouteIcao = null;
   let layerEnabled = false;
   let lastSource = 'adsb.lol+adsb.fi';
 
@@ -103,6 +164,187 @@ export function registerMilitaryFlights(ctx, registry) {
     if (filterMode === 'sqk') return rec.isEmergency;
     if (filterMode === 'mil') return rec.isMilitary;
     return true;
+  }
+
+  function recordTrailPoint(icao, data, nowMs) {
+    let pts = trailHistory.get(icao);
+    if (!pts) {
+      pts = [];
+      trailHistory.set(icao, pts);
+    }
+    const cutoff = nowMs - TRAIL_MAX_AGE_MS;
+    while (pts.length && pts[0].ts < cutoff) pts.shift();
+
+    const last = pts[pts.length - 1];
+    const moved = !last
+      || Math.abs(data.lon - last.lon) > 0.0004
+      || Math.abs(data.lat - last.lat) > 0.0004
+      || Math.abs(data.alt - last.alt) > 50;
+
+    if (!last || moved) {
+      pts.push({ lon: data.lon, lat: data.lat, alt: Math.max(300, data.alt || 0), ts: nowMs });
+      if (pts.length > TRAIL_MAX_POINTS) pts.shift();
+    } else {
+      last.ts = nowMs;
+    }
+  }
+
+  function pruneStaleTrails(nowMs) {
+    const cutoff = nowMs - TRAIL_MAX_AGE_MS;
+    for (const [icao, pts] of trailHistory.entries()) {
+      while (pts.length && pts[0].ts < cutoff) pts.shift();
+      if (!pts.length) trailHistory.delete(icao);
+    }
+  }
+
+  function rebuildTrails() {
+    trailLines.removeAll();
+    if (!layerEnabled) return;
+
+    const drawn = new Set();
+    const drawFor = (icao, isSelected) => {
+      if (drawn.has(icao)) return;
+      const rec = records.get(icao);
+      if (!rec || !isVisible(rec)) return;
+      const pts = trailHistory.get(icao);
+      if (!pts || pts.length < 2) return;
+      drawn.add(icao);
+
+      const positions = pts.map((p) => Cesium.Cartesian3.fromDegrees(p.lon, p.lat, p.alt));
+      const baseCss = rec.isEmergency ? '#ff4d5e' : (isSelected ? '#38f2ff' : '#ff9f1c');
+      const alpha = isSelected ? 0.9 : 0.45;
+      trailLines.add({
+        positions,
+        width: isSelected ? 2.6 : 1.5,
+        arcType: Cesium.ArcType.GEODESIC,
+        material: Cesium.Material.fromType('PolylineDash', {
+          color: Cesium.Color.fromCssColorString(baseCss).withAlpha(alpha),
+          gapColor: Cesium.Color.TRANSPARENT,
+          dashLength: isSelected ? 14 : 10,
+        }),
+      });
+    };
+
+    if (selectedIcao) drawFor(selectedIcao, true);
+    if (showAllTrails) {
+      for (const icao of records.keys()) {
+        drawFor(icao, icao === selectedIcao);
+      }
+    }
+  }
+
+  function clearRouteGraphics() {
+    routeLines.removeAll();
+    routePoints.removeAll();
+    routeLabels.removeAll();
+    activeRouteIcao = null;
+  }
+
+  function drawRouteGraphics(icao, route) {
+    clearRouteGraphics();
+    if (!layerEnabled || !route?.found || !route.origin || !route.destination) return;
+    activeRouteIcao = icao;
+
+    const o = route.origin;
+    const d = route.destination;
+    const oPos = Cesium.Cartesian3.fromDegrees(o.lon, o.lat, 500);
+    const dPos = Cesium.Cartesian3.fromDegrees(d.lon, d.lat, 500);
+
+    routeLines.add({
+      positions: [oPos, dPos],
+      width: 2.2,
+      arcType: Cesium.ArcType.GEODESIC,
+      material: Cesium.Material.fromType('PolylineDash', {
+        color: Cesium.Color.fromCssColorString('#38f2ff').withAlpha(0.85),
+        gapColor: Cesium.Color.TRANSPARENT,
+        dashLength: 18,
+      }),
+    });
+
+    const addAirportPin = (ap, colorCss, tag) => {
+      const pos = Cesium.Cartesian3.fromDegrees(ap.lon, ap.lat, 500);
+      const code = ap.iata || ap.icao || tag;
+      routePoints.add({
+        position: pos,
+        pixelSize: 8,
+        color: Cesium.Color.fromCssColorString(colorCss),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 2,
+      });
+      routeLabels.add({
+        position: pos,
+        text: `${tag} ${code}${ap.municipality ? ' · ' + ap.municipality : ''}`,
+        font: 'bold 11px ui-monospace, monospace',
+        fillColor: Cesium.Color.fromCssColorString(colorCss),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 3,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        pixelOffset: new Cesium.Cartesian2(10, -10),
+      });
+    };
+
+    addAirportPin(o, '#5dff9b', 'DEP');
+    addAirportPin(d, '#38f2ff', 'ARR');
+    ctx.requestRender();
+  }
+
+  async function fetchRouteForCallsign(rawCallsign) {
+    const cs = sanitizeCallsign(rawCallsign);
+    if (!cs) return { ok: true, found: false, callsign: '' };
+    if (routeCache.has(cs)) return routeCache.get(cs);
+    if (routeInflight.has(cs)) return routeInflight.get(cs);
+
+    const job = (async () => {
+      let result = null;
+      if (!ctx.STATIC) {
+        const res = await ctx.fetchJSON(`/api/space?kind=route&callsign=${encodeURIComponent(cs)}`, {
+          timeoutMs: 8000,
+          retries: 0,
+          source: 'aerosat-route',
+        });
+        if (res.ok && res.data && res.data.ok) {
+          result = res.data;
+        }
+      }
+      if (!result) {
+        const direct = await ctx.fetchJSON(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cs)}`, {
+          timeoutMs: 8000,
+          retries: 0,
+        });
+        if (direct.ok && direct.data) {
+          result = normalizeDirectRoute(direct.data, cs);
+        } else {
+          result = { ok: true, found: false, callsign: cs };
+        }
+      }
+      routeCache.set(cs, result);
+      routeInflight.delete(cs);
+      return result;
+    })();
+
+    routeInflight.set(cs, job);
+    return job;
+  }
+
+  async function loadRouteForSelected(icao) {
+    const rec = records.get(icao);
+    if (!rec) return;
+    const cs = sanitizeCallsign(rec.callsign);
+    if (!cs) {
+      clearRouteGraphics();
+      return;
+    }
+    const route = await fetchRouteForCallsign(cs);
+    if (selectedIcao !== icao || !layerEnabled) return;
+    if (route?.found) {
+      drawRouteGraphics(icao, route);
+    } else {
+      clearRouteGraphics();
+    }
+    const sel = ctx.selection?.getSelected();
+    if (sel?.kind === PICK_KIND && sel.key === icao) {
+      ctx.selection?.renderInfo();
+    }
   }
 
   function applyVisibility() {
@@ -115,6 +357,7 @@ export function registerMilitaryFlights(ctx, registry) {
       if (rec.lbl) rec.lbl.show = show;
       if (show) visibleCount++;
     }
+    rebuildTrails();
     registry.setCount(LAYER_ID, visibleCount);
     const badgeEl = document.getElementById('aerosat-mil-sqk-stat');
     if (badgeEl) {
@@ -146,7 +389,6 @@ export function registerMilitaryFlights(ctx, registry) {
       }
     }
 
-    // Direct fallback for static build or when local/Vercel proxy fails
     if (!milRows.length) {
       const direct = await Promise.allSettled([
         ctx.fetchJSON('https://api.adsb.lol/v2/mil', { timeoutMs: 8000, retries: 0 }),
@@ -234,10 +476,13 @@ export function registerMilitaryFlights(ctx, registry) {
     const merged = await fetchMilAndSqk();
     const sel = ctx.selection?.getSelected();
     const seen = new Set();
+    const nowMs = Date.now();
 
     for (const [icao, data] of merged.entries()) {
       if (!Number.isFinite(data.lat) || !Number.isFinite(data.lon)) continue;
       seen.add(icao);
+      recordTrailPoint(icao, data, nowMs);
+
       const pos = Cesium.Cartesian3.fromDegrees(data.lon, data.lat, Math.max(300, data.alt));
       let rec = records.get(icao);
       const isSel = sel?.kind === PICK_KIND && sel.key === icao;
@@ -307,8 +552,11 @@ export function registerMilitaryFlights(ctx, registry) {
         billboards.remove(rec.bb);
         if (rec.lbl) labels.remove(rec.lbl);
         records.delete(icao);
+        if (activeRouteIcao === icao) clearRouteGraphics();
       }
     }
+
+    pruneStaleTrails(nowMs);
 
     let emergCount = 0;
     for (const rec of records.values()) if (rec.isEmergency) emergCount++;
@@ -332,6 +580,16 @@ export function registerMilitaryFlights(ctx, registry) {
         applyVisibility();
       });
     }
+    const trailEl = document.getElementById('aerosat-mil-trails');
+    if (trailEl && !trailEl.dataset.bound) {
+      trailEl.dataset.bound = '1';
+      trailEl.checked = showAllTrails;
+      trailEl.addEventListener('change', () => {
+        showAllTrails = trailEl.checked;
+        rebuildTrails();
+        ctx.requestRender();
+      });
+    }
   }
 
   registry.registerLayer({
@@ -340,7 +598,7 @@ export function registerMilitaryFlights(ctx, registry) {
     category: 'aviation',
     icon: '✦',
     color: '#ff9f1c',
-    sourceBadge: 'adsb.lol + adsb.fi',
+    sourceBadge: 'adsb.lol + adsb.fi + adsbdb',
     reliabilityLabel: RELIABILITY.LIVE,
     defaultOn: false,
     mobileDefault: false,
@@ -351,6 +609,10 @@ export function registerMilitaryFlights(ctx, registry) {
         <option value="mil">Yalnızca Askeri (MIL)</option>
         <option value="sqk">Yalnızca Acil Squawk (7500/7600/7700)</option>
       </select>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:4px;cursor:pointer;font-size:10.5px">
+        <input type="checkbox" id="aerosat-mil-trails">
+        <span>Gözlemlenen uçuş izleri (canlı)</span>
+      </label>
       <span id="aerosat-mil-sqk-stat">Aktif acil squawk: bekleniyor…</span>
     `,
     init() {
@@ -364,6 +626,9 @@ export function registerMilitaryFlights(ctx, registry) {
     },
     disable() {
       layerEnabled = false;
+      selectedIcao = null;
+      clearRouteGraphics();
+      trailLines.removeAll();
       applyVisibility();
       if (ctx.selection?.getSelected()?.kind === PICK_KIND) ctx.selection.deselect();
     },
@@ -374,14 +639,31 @@ export function registerMilitaryFlights(ctx, registry) {
     highlight(key) {
       const rec = records.get(key);
       if (!rec) return;
+      selectedIcao = key;
       rec.bb.scale = 0.98;
       rec.bb.color = Cesium.Color.WHITE;
+      rebuildTrails();
+      loadRouteForSelected(key);
+      ctx.requestRender();
     },
     unhighlight(key) {
       const rec = records.get(key);
-      if (!rec) return;
-      rec.bb.scale = rec.isEmergency ? 0.78 : 0.56;
-      rec.bb.color = Cesium.Color.WHITE;
+      if (rec) {
+        rec.bb.scale = rec.isEmergency ? 0.78 : 0.56;
+        rec.bb.color = Cesium.Color.WHITE;
+      }
+      if (selectedIcao === key) {
+        selectedIcao = null;
+        clearRouteGraphics();
+        rebuildTrails();
+        ctx.requestRender();
+      }
+    },
+    onDeselect() {
+      selectedIcao = null;
+      clearRouteGraphics();
+      rebuildTrails();
+      ctx.requestRender();
     },
     pick(kind, key) {
       if (kind !== PICK_KIND) return null;
@@ -393,6 +675,46 @@ export function registerMilitaryFlights(ctx, registry) {
         : f.isEmergency
           ? sqkInfo.label
           : 'ASKERİ (MIL)';
+
+      const cs = sanitizeCallsign(f.callsign);
+      const cachedRoute = cs ? routeCache.get(cs) : null;
+      const isLoadingRoute = cs && routeInflight.has(cs);
+      const trailPts = trailHistory.get(f.icao) || [];
+
+      const rows = [
+        ['Kategori', `<strong style="color:${f.isEmergency ? '#ff4d5e' : '#ff9f1c'}">${escapeHtml(catLabel)}</strong>`],
+      ];
+
+      if (cachedRoute?.found) {
+        const oCode = cachedRoute.origin.iata || cachedRoute.origin.icao;
+        const dCode = cachedRoute.destination.iata || cachedRoute.destination.icao;
+        const routeSub = [cachedRoute.origin.municipality || cachedRoute.origin.name, cachedRoute.destination.municipality || cachedRoute.destination.name].filter(Boolean).join(' → ');
+        rows.push([
+          'Rota (adsbdb)',
+          `<strong style="color:#38f2ff">${escapeHtml(oCode)} → ${escapeHtml(dCode)}</strong>${routeSub ? ` <span style="opacity:.8">(${escapeHtml(routeSub)})</span>` : ''}`,
+        ]);
+        if (cachedRoute.airline?.name) {
+          const alCodes = [cachedRoute.airline.iata, cachedRoute.airline.icao].filter(Boolean).join('/');
+          rows.push(['Havayolu', escapeHtml(cachedRoute.airline.name + (alCodes ? ` (${alCodes})` : ''))]);
+        }
+      } else if (isLoadingRoute) {
+        rows.push(['Rota (adsbdb)', '<span style="opacity:.75">sorgulanıyor…</span>']);
+      }
+
+      rows.push(
+        ['ICAO24', f.icao.toUpperCase()],
+        ['Tip / Tescil', escapeHtml([f.type, f.reg].filter(Boolean).join(' · ') || '—')],
+        ['İrtifa', f.ground ? 'Yerde' : `${fmt(f.alt * 3.28084)} ft (${fmt(f.alt)} m)`],
+        ['Yer Hızı', `${fmt(f.vel * 1.94384)} kt (${fmt(f.vel * 3.6)} km/s)`],
+        ['Rota', `${fmt(f.track)}°`],
+        ['Dikey Hız', `${fmt(f.vrate * 196.85)} ft/dk`],
+        ['Squawk', f.squawk ? `<strong>${escapeHtml(f.squawk)}</strong>${sqkInfo ? ' · ' + escapeHtml(sqkInfo.short) : ''}` : '—'],
+        ['Gözlemlenen İz', trailPts.length > 1 ? `${trailPts.length} canlı nokta` : '1 nokta (birikiyor…)'],
+        ['Konum', `${f.lat.toFixed(4)}, ${f.lon.toFixed(4)}`],
+        ['Kaynak', escapeHtml(f.source + (cachedRoute?.found ? ' + adsbdb' : ''))],
+        ['Harici Takip', `<a target="_blank" rel="noopener" href="https://globe.adsb.lol/?icao=${encodeURIComponent(f.icao)}">adsb.lol ↗</a> · <a target="_blank" rel="noopener" href="https://globe.adsb.fi/?icao=${encodeURIComponent(f.icao)}">adsb.fi ↗</a>`],
+      );
+
       return {
         kind: f.isEmergency ? '⚠ ACİL SQUAWK · EMERGENCY' : '✦ ASKERİ UÇUŞ · MILITARY',
         title: f.callsign || f.icao.toUpperCase(),
@@ -402,19 +724,7 @@ export function registerMilitaryFlights(ctx, registry) {
         trackable: true,
         range: 1.8e5,
         trackRange: 9e4,
-        rows: [
-          ['Kategori', `<strong style="color:${f.isEmergency ? '#ff4d5e' : '#ff9f1c'}">${escapeHtml(catLabel)}</strong>`],
-          ['ICAO24', f.icao.toUpperCase()],
-          ['Tip / Tescil', escapeHtml([f.type, f.reg].filter(Boolean).join(' · ') || '—')],
-          ['İrtifa', f.ground ? 'Yerde' : `${fmt(f.alt * 3.28084)} ft (${fmt(f.alt)} m)`],
-          ['Yer Hızı', `${fmt(f.vel * 1.94384)} kt (${fmt(f.vel * 3.6)} km/s)`],
-          ['Rota', `${fmt(f.track)}°`],
-          ['Dikey Hız', `${fmt(f.vrate * 196.85)} ft/dk`],
-          ['Squawk', f.squawk ? `<strong>${escapeHtml(f.squawk)}</strong>${sqkInfo ? ' · ' + escapeHtml(sqkInfo.short) : ''}` : '—'],
-          ['Konum', `${f.lat.toFixed(4)}, ${f.lon.toFixed(4)}`],
-          ['Kaynak', escapeHtml(f.source)],
-          ['Harici Takip', `<a target="_blank" rel="noopener" href="https://globe.adsb.lol/?icao=${encodeURIComponent(f.icao)}">adsb.lol ↗</a> · <a target="_blank" rel="noopener" href="https://globe.adsb.fi/?icao=${encodeURIComponent(f.icao)}">adsb.fi ↗</a>`],
-        ],
+        rows,
       };
     },
     search(q) {

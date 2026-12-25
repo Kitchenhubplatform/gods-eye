@@ -1,15 +1,35 @@
-// Space Weather (NOAA SWPC), Upcoming Launches (Launch Library 2), and Emergency Squawks (adsb.lol + adsb.fi) proxy.
+// Space Weather (NOAA SWPC), Upcoming Launches (Launch Library 2), Emergency Squawks (adsb.lol + adsb.fi),
+// Flight Routes (adsbdb.com), Aviation Weather (NOAA AWC METAR/ISIGMET), and Live Aurora Oval (NOAA SWPC OVATION).
 // Designed for Vercel Serverless Functions and local Vite dev/preview middleware.
 import { send, query, fetchWithTimeout } from './_util.js';
 
 const WEATHER_TTL_MS = 5 * 60 * 1000;   // 5 min
 const LAUNCH_TTL_MS  = 15 * 60 * 1000;  // 15 min (rate-limit friendly for LL2)
 const SQK_TTL_MS     = 15 * 1000;       // 15 sec
+const ROUTE_TTL_MS   = 60 * 60 * 1000;  // 1 hour
+const WX_TTL_MS      = 5 * 60 * 1000;   // 5 min
+const AURORA_TTL_MS  = 10 * 60 * 1000;  // 10 min
+
+const ROUTE_CACHE_MAX = 500;
+
+const METAR_TURKEY_IDS = [
+  'LTFM', 'LTFJ', 'LTAC', 'LTAI', 'LTBJ',
+  'LTAF', 'LTCG', 'LTBS', 'LTFE', 'LTDA',
+];
+const METAR_GLOBAL_IDS = [
+  'KJFK', 'KLAX', 'KORD', 'EGLL', 'LFPG',
+  'EDDF', 'EHAM', 'OMDB', 'OTHH', 'RJTT',
+  'WSSS', 'VHHH', 'YSSY', 'SBGR', 'FAOR',
+];
+const METAR_ALL_IDS = [...METAR_TURKEY_IDS, ...METAR_GLOBAL_IDS].join(',');
 
 const cache = {
   weather:  { data: null, expiresAt: 0 },
   launches: { data: null, expiresAt: 0 },
   sqk:      { data: null, expiresAt: 0 },
+  wx:       { data: null, expiresAt: 0 },
+  aurora:   { data: null, expiresAt: 0 },
+  routes:   new Map(), // callsign -> { data, expiresAt }
 };
 
 const CORS_HEADERS = {
@@ -275,8 +295,7 @@ async function getEmergencySquawks(errors) {
   }
 
   const data = {
-    source: sources.length ? 'adsb.lol+adsb.fi' : null,
-    sources,
+    source: sources.length ? 'adsb.lol+adsb.fi/sqk' : 'unavailable',
     time: Math.floor(Date.now() / 1000),
     count: byIcao.size,
     rows: [...byIcao.values()],
@@ -288,12 +307,299 @@ async function getEmergencySquawks(errors) {
   return data;
 }
 
+function setRouteCache(key, data, now) {
+  if (cache.routes.size >= ROUTE_CACHE_MAX) {
+    const oldestKey = cache.routes.keys().next().value;
+    if (oldestKey !== undefined) cache.routes.delete(oldestKey);
+  }
+  cache.routes.set(key, { data, expiresAt: now + ROUTE_TTL_MS });
+}
+
+function normalizeAirport(ap) {
+  if (!ap) return null;
+  const lat = Number(ap.latitude);
+  const lon = Number(ap.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return {
+    icao: ap.icao_code || '',
+    iata: ap.iata_code || '',
+    name: ap.name || '',
+    municipality: ap.municipality || '',
+    country: ap.country_name || ap.country_iso_name || '',
+    lat: +lat.toFixed(5),
+    lon: +lon.toFixed(5),
+  };
+}
+
+async function getFlightRoute(rawCallsign, errors) {
+  const callsign = String(rawCallsign || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z0-9]{2,10}$/.test(callsign)) {
+    return { ok: true, found: false, callsign: '' };
+  }
+
+  const now = Date.now();
+  const cached = cache.routes.get(callsign);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.data, cached: true };
+  }
+
+  try {
+    const r = await fetchWithTimeout(`https://api.adsbdb.com/v0/callsign/${callsign}`, 8000, {
+      headers: { accept: 'application/json' },
+    });
+    if (r.status === 404 || (r.status >= 400 && r.status < 500)) {
+      const notFound = { ok: true, found: false, callsign, source: 'adsbdb.com', cached: false };
+      setRouteCache(callsign, notFound, now);
+      return notFound;
+    }
+    if (!r.ok) {
+      throw new Error(`HTTP ${r.status}`);
+    }
+    const json = await r.json();
+    const fr = json?.response?.flightroute;
+    const origin = normalizeAirport(fr?.origin);
+    const destination = normalizeAirport(fr?.destination);
+    if (!fr || !origin || !destination) {
+      const notFound = { ok: true, found: false, callsign, source: 'adsbdb.com', cached: false };
+      setRouteCache(callsign, notFound, now);
+      return notFound;
+    }
+
+    const data = {
+      ok: true,
+      found: true,
+      callsign: fr.callsign || callsign,
+      callsignIata: fr.callsign_iata || '',
+      airline: fr.airline ? {
+        name: fr.airline.name || '',
+        iata: fr.airline.iata || '',
+        icao: fr.airline.icao || '',
+        country: fr.airline.country || '',
+      } : null,
+      origin,
+      destination,
+      source: 'adsbdb.com',
+      cached: false,
+    };
+    setRouteCache(callsign, data, now);
+    return data;
+  } catch (e) {
+    errors.push(`adsbdb(${callsign}): ${e.message || e}`);
+    return { ok: true, found: false, callsign, source: 'adsbdb.com', cached: false };
+  }
+}
+
+function normalizeMetars(list) {
+  const out = [];
+  const seen = new Set();
+  for (const m of list || []) {
+    const icao = String(m.icaoId || '').trim().toUpperCase();
+    const lat = Number(m.lat);
+    const lon = Number(m.lon);
+    if (!icao || seen.has(icao) || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    seen.add(icao);
+    out.push({
+      icaoId: icao,
+      name: m.name || icao,
+      lat: +lat.toFixed(4),
+      lon: +lon.toFixed(4),
+      temp: m.temp != null && Number.isFinite(Number(m.temp)) ? Number(m.temp) : null,
+      dewp: m.dewp != null && Number.isFinite(Number(m.dewp)) ? Number(m.dewp) : null,
+      wdir: m.wdir ?? null,
+      wspd: m.wspd != null && Number.isFinite(Number(m.wspd)) ? Number(m.wspd) : null,
+      wgst: m.wgst != null && Number.isFinite(Number(m.wgst)) ? Number(m.wgst) : null,
+      visib: m.visib ?? null,
+      altim: m.altim != null && Number.isFinite(Number(m.altim)) ? Number(m.altim) : null,
+      fltCat: String(m.fltCat || 'UNK').toUpperCase(),
+      rawOb: m.rawOb || '',
+      obsTime: m.obsTime || null,
+      isTurkey: icao.startsWith('LT'),
+    });
+  }
+  return out;
+}
+
+const SIGMET_PRIORITY = { VA: 0, TS: 1, TURB: 2, ICE: 3, MTW: 4 };
+
+function normalizeSigmets(list) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const candidates = [];
+  for (let i = 0; i < (list || []).length; i++) {
+    const s = list[i];
+    if (!s || !Array.isArray(s.coords) || s.coords.length < 3) continue;
+    if (s.validTimeTo && Number(s.validTimeTo) < nowSec - 300) continue;
+    const coords = [];
+    for (const pt of s.coords) {
+      const lon = Number(pt?.lon);
+      const lat = Number(pt?.lat);
+      if (Number.isFinite(lon) && Number.isFinite(lat)) {
+        coords.push([+lon.toFixed(3), +lat.toFixed(3)]);
+      }
+    }
+    if (coords.length < 3) continue;
+    const hazard = String(s.hazard || 'SIGMET').toUpperCase();
+    candidates.push({
+      id: `${s.firId || s.icaoId || 'SIG'}-${s.seriesId || i}-${s.validTimeFrom || i}`,
+      icaoId: s.icaoId || '',
+      firId: s.firId || '',
+      firName: s.firName || s.firId || 'FIR',
+      hazard,
+      qualifier: s.qualifier || '',
+      base: s.base != null && Number.isFinite(Number(s.base)) ? Number(s.base) : null,
+      top: s.top != null && Number.isFinite(Number(s.top)) ? Number(s.top) : null,
+      validTimeFrom: s.validTimeFrom || null,
+      validTimeTo: s.validTimeTo || null,
+      dir: s.dir || '',
+      spd: s.spd != null ? String(s.spd) : '',
+      chng: s.chng || '',
+      rawSigmet: s.rawSigmet || '',
+      coords,
+      _prio: SIGMET_PRIORITY[hazard] ?? 5,
+    });
+  }
+
+  candidates.sort((a, b) => a._prio - b._prio || (b.validTimeFrom || 0) - (a.validTimeFrom || 0));
+  return candidates.slice(0, 40).map(({ _prio, ...rest }) => rest);
+}
+
+async function getAviationWeather(errors) {
+  const now = Date.now();
+  if (cache.wx.data && cache.wx.expiresAt > now) {
+    return { ...cache.wx.data, cached: true };
+  }
+
+  const [metarRes, sigmetRes] = await Promise.allSettled([
+    fetchJson(`https://aviationweather.gov/api/data/metar?ids=${METAR_ALL_IDS}&format=json`, 10000),
+    fetchJson('https://aviationweather.gov/api/data/isigmet?format=json', 10000),
+  ]);
+
+  let metars = [];
+  if (metarRes.status === 'fulfilled' && Array.isArray(metarRes.value)) {
+    metars = normalizeMetars(metarRes.value);
+  } else if (metarRes.status === 'rejected') {
+    errors.push(`awc-metar: ${metarRes.reason?.message || metarRes.reason}`);
+  }
+
+  let sigmets = [];
+  if (sigmetRes.status === 'fulfilled' && Array.isArray(sigmetRes.value)) {
+    sigmets = normalizeSigmets(sigmetRes.value);
+  } else if (sigmetRes.status === 'rejected') {
+    errors.push(`awc-isigmet: ${sigmetRes.reason?.message || sigmetRes.reason}`);
+  }
+
+  const turkeyMetars = metars.filter((m) => m.isTurkey).length;
+  const data = {
+    source: 'aviationweather.gov',
+    fetchedAt: new Date().toISOString(),
+    metars,
+    sigmets,
+    counts: {
+      metars: metars.length,
+      turkeyMetars,
+      sigmets: sigmets.length,
+    },
+    cached: false,
+  };
+
+  if (metars.length || sigmets.length) {
+    cache.wx = { data, expiresAt: now + WX_TTL_MS };
+  }
+  return data;
+}
+
+function downsampleAurora(coords, stepDeg) {
+  const bins = new Map();
+  let maxProb = 0;
+  for (const pt of coords || []) {
+    if (!Array.isArray(pt) || pt.length < 3) continue;
+    const prob = Number(pt[2]);
+    if (!Number.isFinite(prob) || prob < 15) continue;
+    if (prob > maxProb) maxProb = prob;
+    let lon = Number(pt[0]);
+    const lat = Number(pt[1]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    if (lon > 180) lon -= 360;
+    const bLon = Math.round(lon / stepDeg) * stepDeg;
+    const bLat = Math.round(lat / stepDeg) * stepDeg;
+    const key = `${bLon},${bLat}`;
+    const prev = bins.get(key);
+    if (prev == null || prob > prev) {
+      bins.set(key, Math.round(prob));
+    }
+  }
+  const points = [];
+  let northCount = 0;
+  let southCount = 0;
+  for (const [key, prob] of bins.entries()) {
+    const [lonStr, latStr] = key.split(',');
+    const lon = Number(lonStr);
+    const lat = Number(latStr);
+    if (lat >= 0) northCount++;
+    else southCount++;
+    points.push([lon, lat, prob]);
+  }
+  return { points, maxProb: Math.round(maxProb), northCount, southCount };
+}
+
+async function getAuroraOval(errors) {
+  const now = Date.now();
+  if (cache.aurora.data && cache.aurora.expiresAt > now) {
+    return { ...cache.aurora.data, cached: true };
+  }
+
+  try {
+    const raw = await fetchJson('https://services.swpc.noaa.gov/json/ovation_aurora_latest.json', 14000);
+    let stepDeg = 2;
+    let sampled = downsampleAurora(raw?.coordinates, stepDeg);
+    if (sampled.points.length > 2200) {
+      stepDeg = 3;
+      sampled = downsampleAurora(raw?.coordinates, stepDeg);
+    }
+    const data = {
+      source: 'NOAA SWPC OVATION',
+      fetchedAt: new Date().toISOString(),
+      obsTime: raw?.['Observation Time'] || null,
+      forecastTime: raw?.['Forecast Time'] || null,
+      stepDeg,
+      minProb: 15,
+      maxProb: sampled.maxProb,
+      count: sampled.points.length,
+      northCount: sampled.northCount,
+      southCount: sampled.southCount,
+      points: sampled.points,
+      cached: false,
+    };
+    cache.aurora = { data, expiresAt: now + AURORA_TTL_MS };
+    return data;
+  } catch (e) {
+    errors.push(`noaa-aurora: ${e.message || e}`);
+    if (cache.aurora.data) {
+      return { ...cache.aurora.data, cached: true, stale: true };
+    }
+    return {
+      source: 'NOAA SWPC OVATION',
+      fetchedAt: new Date().toISOString(),
+      obsTime: null,
+      forecastTime: null,
+      stepDeg: 2,
+      minProb: 15,
+      maxProb: 0,
+      count: 0,
+      northCount: 0,
+      southCount: 0,
+      points: [],
+      cached: false,
+    };
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     return send(res, 204, '', CORS_HEADERS);
   }
   const t0 = Date.now();
-  const kind = (query(req).get('kind') || 'all').toLowerCase();
+  const params = query(req);
+  const kind = (params.get('kind') || 'all').toLowerCase();
   const errors = [];
 
   try {
@@ -318,6 +624,30 @@ export default async function handler(req, res) {
       return send(res, 200, { ok: true, latencyMs: Date.now() - t0, ...sqk, errors }, {
         ...CORS_HEADERS,
         'cache-control': 'public, s-maxage=15, stale-while-revalidate=30',
+      });
+    }
+
+    if (kind === 'route') {
+      const route = await getFlightRoute(params.get('callsign') || '', errors);
+      return send(res, 200, { latencyMs: Date.now() - t0, ...route, errors }, {
+        ...CORS_HEADERS,
+        'cache-control': 'public, s-maxage=3600, stale-while-revalidate=7200',
+      });
+    }
+
+    if (kind === 'wx') {
+      const wx = await getAviationWeather(errors);
+      return send(res, 200, { ok: true, time: Math.floor(Date.now() / 1000), latencyMs: Date.now() - t0, ...wx, errors }, {
+        ...CORS_HEADERS,
+        'cache-control': 'public, s-maxage=300, stale-while-revalidate=600',
+      });
+    }
+
+    if (kind === 'aurora') {
+      const aurora = await getAuroraOval(errors);
+      return send(res, 200, { ok: true, time: Math.floor(Date.now() / 1000), latencyMs: Date.now() - t0, ...aurora, errors }, {
+        ...CORS_HEADERS,
+        'cache-control': 'public, s-maxage=600, stale-while-revalidate=1200',
       });
     }
 
