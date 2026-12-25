@@ -700,12 +700,76 @@ function sortIbbIconic(cams) {
     const pa = IBB_PRIORITY_RE.test(a.name || '') ? 0 : 1;
     const pb = IBB_PRIORITY_RE.test(b.name || '') ? 0 : 1;
     if (pa !== pb) return pa - pb;
+    const sa = /streamlock\.net/i.test(a.stream || '') ? 0 : 1;
+    const sb = /streamlock\.net/i.test(b.stream || '') ? 0 : 1;
+    if (sa !== sb) return sa - sb;
     return String(a.name || '').localeCompare(String(b.name || ''), 'tr');
   });
 }
 
-// İBB cameras: Supabase TR bridge first (fresh < 24 h), then direct İBB fetch.
+// İstanbul live HLS catalogue (public/data/istanbul-hls.json): streamlock.net mobese/traffic streams
+// + official kamerayayin.ibb.istanbul touristic streams. Replaces the dead hls.ibb.gov.tr TKM streams
+// (unreachable even from Türkiye). Both replacement hosts answer HTTP 200 from TR networks.
+let istanbulHlsCatalog = null;
+async function loadIstanbulHlsCatalog() {
+  if (istanbulHlsCatalog) return istanbulHlsCatalog;
+  const { readFile } = await import('node:fs/promises');
+  const path = await import('node:path');
+  const candidates = [
+    path.resolve(process.cwd(), 'public', 'data', 'istanbul-hls.json'),
+    path.resolve(process.cwd(), 'dist', 'data', 'istanbul-hls.json'),
+    path.resolve(process.cwd(), 'data', 'istanbul-hls.json'),
+  ];
+  for (const p of candidates) {
+    try {
+      const j = JSON.parse(await readFile(p, 'utf8'));
+      const cams = (Array.isArray(j?.cameras) ? j.cameras : []).filter(
+        (c) => c && c.stream && !String(c.stream).includes('hls.ibb.gov.tr') && Number.isFinite(c.lat) && Number.isFinite(c.lon),
+      );
+      if (cams.length) {
+        istanbulHlsCatalog = cams;
+        return cams;
+      }
+    } catch { /* try next */ }
+  }
+  // Bundled fallback: fetch the static file from this deployment's own origin is not possible here,
+  // so return empty and let callers fall back to the legacy İBB list (filtered below).
+  return [];
+}
+
+async function fetchIstanbulLiveHls() {
+  const cams = await loadIstanbulHlsCatalog();
+  if (!cams.length) return null;
+  return {
+    cameras: cams.map((c) => ({
+      ...c,
+      kind: 'ibb',
+      image: '',
+      streamLive: true,
+      preferSnapshot: false,
+      hlsClientDirect: true,
+      trOnly: true,
+    })),
+    ok: true,
+    cached: true,
+    bridge: false,
+    catalog: 'istanbul-hls',
+  };
+}
+
+// İstanbul cameras: verified live HLS catalogue first; legacy İBB bridge/direct list only if catalogue missing,
+// and never with dead hls.ibb.gov.tr stream URLs.
 async function fetchIbbCamerasBridged() {
+  const live = await fetchIstanbulLiveHls();
+  if (live) return live;
+  const legacy = await fetchIbbCamerasLegacyBridged();
+  return {
+    ...legacy,
+    cameras: (legacy.cameras || []).map((c) => (/hls\.ibb\.gov\.tr/i.test(c.stream || '') ? { ...c, stream: '' } : c)),
+  };
+}
+
+async function fetchIbbCamerasLegacyBridged() {
   const row = await readBridge('ibb_cameras', 4000);
   const cams = row?.payload?.cameras;
   if (Array.isArray(cams) && cams.length && row.ageMs < 24 * 3600 * 1000) {
@@ -911,11 +975,16 @@ async function handleNearby(req, res, params, lat, lon) {
     .sort((a, b) => a.distanceKm - b.distanceKm);
   const liveNearby = allLiveSorted.filter((c) => c.distanceKm <= radius);
 
-  const [ibb, osm, probe] = await Promise.all([
+  const [ibb, osm] = await Promise.all([
     istanbulArea ? fetchIbbCamerasBridged() : Promise.resolve({ cameras: [], ok: true, skipped: true }),
     wantOsm ? fetchOsmSurveillance(lat, lon, radius) : Promise.resolve({ nodes: [], ok: true, skipped: true }),
-    istanbulArea ? probeIbbVideoHost() : Promise.resolve({ ok: null, detail: 'skipped' }),
   ]);
+
+  const probe = !istanbulArea
+    ? { ok: null, detail: 'skipped' }
+    : ibb.catalog === 'istanbul-hls'
+      ? { ok: true, detail: 'istanbul-hls catalogue (streamlock.net + kamerayayin.ibb.istanbul; Türkiye IP)' }
+      : await probeIbbVideoHost();
 
   const ibbNearby = (ibb.cameras || [])
     .map((c) => ({
@@ -991,9 +1060,11 @@ export default async function handler(req, res) {
   // Dedicated İBB İstanbul endpoint (?source=ibb) backed by TR-IP Supabase bridge
   if (source === 'ibb' || source === 'istanbul') {
     const ibb = await fetchIbbCamerasBridged();
-    const probe = ibb.videoHostReachableFromBridge === false
-      ? { ok: false, detail: 'bridge: video host unreachable' }
-      : await probeIbbVideoHost();
+    const probe = ibb.catalog === 'istanbul-hls'
+      ? { ok: true, detail: 'istanbul-hls catalogue (streamlock.net + kamerayayin.ibb.istanbul; Türkiye IP)' }
+      : ibb.videoHostReachableFromBridge === false
+        ? { ok: false, detail: 'bridge: video host unreachable' }
+        : await probeIbbVideoHost();
     const ordered = sortIbbIconic(ibb.cameras || []).slice(0, limit).map((c) => ({
       ...c,
       image: c.image ? toProxyUrl(c.image) : '',

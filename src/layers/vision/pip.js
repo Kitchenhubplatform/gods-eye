@@ -7,7 +7,7 @@
 const STYLE_ID = 'vision-pip-styles';
 const MAX_PIPS = 3;
 const SNAP_REFRESH_MS = 12000;
-const HLS_TIMEOUT_MS = 7000;
+const HLS_TIMEOUT_MS = 6000;
 const IBB_PLACEHOLDER_BYTES = 7933;
 
 const SIZES = [
@@ -242,7 +242,9 @@ function clampPosition(left, top, width, height) {
 }
 
 let HlsModPromise = null;
-function loadHls() {
+let pipIstanbulList = null;
+
+  function loadHls() {
   if (!HlsModPromise) {
     HlsModPromise = import('hls.js').then((m) => m.default || m).catch(() => null);
   }
@@ -463,9 +465,36 @@ export function initCameraPip(ctx, camerasApi) {
       setStatus(inst, 'err', 'Akış şu an yanıt vermiyor (geçici kesinti olabilir).');
     };
 
+    // İstanbul HLS: if this camera does not start within 6 s, auto-skip to the next İstanbul camera (max 4 tries).
+    const isIstanbulCam = isIbb || /streamlock\.net|kamerayayin\.ibb\.istanbul/i.test(cam.stream || '');
+    const failIstanbul = async () => {
+      if (inst.destroyed) return;
+      inst.istSkips = (inst.istSkips || 0) + 1;
+      if (inst.istSkips > 4) return markOffline();
+      try {
+        if (!pipIstanbulList) {
+          const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+          const r = await fetch(base + 'data/istanbul-hls.json', { cache: 'no-cache' });
+          const j = r.ok ? await r.json() : null;
+          pipIstanbulList = Array.isArray(j?.cameras) ? j.cameras : [];
+        }
+      } catch { pipIstanbulList = pipIstanbulList || []; }
+      if (inst.destroyed) return;
+      inst.istTried = inst.istTried || new Set([cam.id]);
+      const next = pipIstanbulList.find((c) => c && c.stream && !inst.istTried.has(c.id) && !/hls\.ibb\.gov\.tr/i.test(c.stream));
+      if (!next) return markOffline();
+      inst.istTried.add(next.id);
+      cleanupMedia(inst);
+      inst.cam = { ...next, kind: 'ibb', streamLive: true };
+      if (inst.titleEl) inst.titleEl.textContent = next.name || 'İstanbul Kamera';
+      setStatus(inst, 'wait', 'Sonraki İstanbul kamerasına geçiliyor…');
+      startPlayback(inst);
+    };
+
     if (hasHls) {
       mountHls(inst, cam.stream, () => {
         if (inst.destroyed) return;
+        if (isIstanbulCam) { failIstanbul(); return; }
         if (hasImg) mountSnapshot(inst, cam.image, { ibbPlaceholder: isIbb }, markOffline);
         else markOffline();
       });
@@ -642,6 +671,7 @@ export function initCameraPip(ctx, camerasApi) {
       el,
       bodyEl,
       dotEl,
+      titleEl,
       pillEl,
       msgEl,
       clockEl,

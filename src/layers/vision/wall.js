@@ -916,6 +916,20 @@ export function initCameraWall(ctx, camerasApi) {
         state.hlsInstances.set(slotIdx, hls);
         const onHlsFail = (reason) => {
           cleanupSlot(slotIdx);
+          // İstanbul HLS: auto-skip to the next working camera instead of hanging on BAĞLANIYOR.
+          if (cam.kind === 'ibb' && !cam.image) {
+            state.brokenIds.add(cam.id);
+            const next = nextUnusedCamera(cam.id);
+            if (next && state.open && state.slots[slotIdx] === cam) {
+              state.slots[slotIdx] = next;
+              mountTile(tileEl, next, slotIdx);
+              const nm = tileEl.querySelector('.vw-tile-name');
+              if (nm) nm.textContent = next.name;
+              const sb = tileEl.querySelector('.vw-tile-sub');
+              if (sb) sb.textContent = [next.city, next.country].filter(Boolean).join(', ') || next.source || '';
+              return;
+            }
+          }
           if (cam.kind === 'ibb' && cam.image) {
             mountSnapshotInTile(mediaEl, badgeEl, cam, slotIdx, () => {
               markBroken('İBB canlı HLS akışı yalnızca Türkiye IP üzerinden çalışır.');
@@ -924,7 +938,7 @@ export function initCameraWall(ctx, camerasApi) {
           }
           markBroken(reason);
         };
-        const startTimeoutMs = cam.kind === 'ibb' ? 4500 : 7500;
+        const startTimeoutMs = cam.kind === 'ibb' ? 6000 : 7500;
         const hlsTimer = setTimeout(() => {
           if (!stat.ok && state.open) onHlsFail('HLS bağlantı zaman aşımı.');
         }, startTimeoutMs);
@@ -947,7 +961,22 @@ export function initCameraWall(ctx, camerasApi) {
         hls.attachMedia(video);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = cam.stream;
-        video.onerror = () => markBroken('Yerel HLS oynatma hatası.');
+        const nativeFail = () => {
+          if (stat.ok) return;
+          if (cam.kind === 'ibb' && !cam.image) {
+            state.brokenIds.add(cam.id);
+            const next = nextUnusedCamera(cam.id);
+            if (next && state.open && state.slots[slotIdx] === cam) {
+              state.slots[slotIdx] = next;
+              mountTile(tileEl, next, slotIdx);
+              return;
+            }
+          }
+          markBroken('Yerel HLS oynatma hatası.');
+        };
+        video.onerror = nativeFail;
+        const nativeTimer = setTimeout(() => { if (!stat.ok && state.open) nativeFail(); }, 6000);
+        video.addEventListener('playing', () => { clearTimeout(nativeTimer); stat.loaded = true; stat.ok = true; }, { once: true });
         video.play().catch(() => {});
       } else if (cam.image) {
         mountSnapshotInTile(mediaEl, badgeEl, cam, slotIdx, () => markBroken('Görüntü alınamıyor.'));

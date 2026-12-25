@@ -15,8 +15,8 @@ const VIEW_RADIUS_KM = 25;     // radius around map center to pull nearest live 
 const FETCH_RADIUS_KM = 35;    // API nearby query radius
 const REFETCH_KM = 8;          // re-query when panning > 8 km from last fetch center
 const SNAP_REFRESH_MS = 12000; // 12s live snapshot auto-refresh with crossfade
-const HLS_START_TIMEOUT_MS = 6500;
-const IBB_HLS_TIMEOUT_MS = 4500;
+const HLS_START_TIMEOUT_MS = 6000;
+const IBB_HLS_TIMEOUT_MS = 6000;
 const IBB_PLACEHOLDER_BYTES = 7933; // İBB "görüntü yok" placeholder PNG size (verified)
 
 export function haversineKm(lat1, lon1, lat2, lon2) {
@@ -164,20 +164,13 @@ export function initNearbyCctv(ctx) {
   async function directIbb(lat, lon) {
     if (haversineKm(lat, lon, 41.01, 28.98) > 95) return [];
     try {
-      const rows = await fetchJson('https://tkmservices.ibb.gov.tr/web/api/IntensityMap/v1/Camera', 8000);
-      return (Array.isArray(rows) ? rows : []).map((r) => ({
-        id: 'ibb-' + r.ID,
-        name: String(r.Name || '').trim() || ('İBB Kamera ' + r.ID),
-        city: 'İstanbul',
-        country: 'Türkiye',
-        lat: Number(r.YCoord),
-        lon: Number(r.XCoord),
-        stream: r.VideoURL_SSL || r.VideoURL || '',
-        image: Array.isArray(r.Images) ? r.Images[0] : '',
-        kind: 'ibb',
-        source: 'İBB Ulaşım Yönetim Merkezi',
-        sourceUrl: 'https://uym.ibb.gov.tr/yharita6/',
-      })).filter(isPlayableCamera);
+      // Static verified İstanbul HLS catalogue (streamlock.net + kamerayayin.ibb.istanbul).
+      // The legacy tkmservices list points at dead hls.ibb.gov.tr streams, so it is no longer used here.
+      const j = await fetchJson(((typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/') + 'data/istanbul-hls.json', 8000);
+      return (Array.isArray(j?.cameras) ? j.cameras : [])
+        .filter((c) => c && c.stream && !/hls\.ibb\.gov\.tr/i.test(c.stream))
+        .map((c) => ({ ...c, kind: 'ibb', streamLive: true, preferSnapshot: false }))
+        .filter(isPlayableCamera);
     } catch {
       return [];
     }
