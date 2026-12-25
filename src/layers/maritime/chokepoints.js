@@ -59,10 +59,14 @@ export function createChokepointsLayer(ctx) {
         disableDepthTestDistance: Number.POSITIVE_INFINITY, id });
       rings.add({ position: pos, pixelSize: 22, color: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.0),
         outlineColor: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.8), outlineWidth: 1.5, disableDepthTestDistance: Number.POSITIVE_INFINITY, id });
-      labels.add({ position: pos, text: c.name.toLocaleUpperCase('tr-TR'), font: 'bold 12px sans-serif', fillColor: Cesium.Color.fromCssColorString('#ffd166'),
-        outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(16, 0),
-        horizontalOrigin: Cesium.HorizontalOrigin.LEFT, disableDepthTestDistance: Number.POSITIVE_INFINITY,
-        distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 1.8e7), id });
+      const isCanakkale = c.id === 'canakkale';
+      const isIstanbul = c.id === 'istanbul';
+      labels.add({ position: pos, text: c.name.toLocaleUpperCase('tr-TR'), font: 'bold 11px sans-serif', fillColor: Cesium.Color.fromCssColorString('#ffd166'),
+        outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        pixelOffset: isCanakkale ? new Cesium.Cartesian2(-14, 12) : (isIstanbul ? new Cesium.Cartesian2(14, -10) : new Cesium.Cartesian2(14, 0)),
+        horizontalOrigin: isCanakkale ? Cesium.HorizontalOrigin.RIGHT : Cesium.HorizontalOrigin.LEFT,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 4.5e6), id });
       const [w, s, e, n] = c.bounds;
       corridors.add({ positions: Cesium.Cartesian3.fromDegreesArray([w, s, e, s, e, n, w, n, w, s]), width: 1.2,
         material: Cesium.Material.fromType('PolylineDash', { color: Cesium.Color.fromCssColorString('#ffb300').withAlpha(0.7), dashLength: 12 }), id });
