@@ -21,7 +21,9 @@ function formatTsi(iso) {
 export function createCyberDrawer(ctx, store, opts = {}) {
   const { escapeHtml, fmt } = ctx;
   let open = false;
-  let activeTab = 'outages'; // 'outages' | 'kev' | 'threats' | 'sources'
+  let activeTab = 'outages'; // 'outages' | 'kev' | 'threats' | 'bgp' | 'sources'
+  let bgpQuery = '';
+  let bgpState = null; // { loading, data, error }
 
   const drawer = document.createElement('aside');
   drawer.id = 'tac-cyber-drawer';
@@ -42,6 +44,7 @@ export function createCyberDrawer(ctx, store, opts = {}) {
       <button type="button" class="tac-tab on" data-tab="outages">Kesintiler</button>
       <button type="button" class="tac-tab" data-tab="kev">CISA KEV</button>
       <button type="button" class="tac-tab" data-tab="threats">Tehditler</button>
+      <button type="button" class="tac-tab" data-tab="bgp">BGP / ASN</button>
       <button type="button" class="tac-tab" data-tab="sources">Kaynaklar</button>
     </div>
     <div class="tac-body" id="tac-cyber-body"></div>
@@ -198,9 +201,19 @@ export function createCyberDrawer(ctx, store, opts = {}) {
         `;
       }).join('');
 
+      const abuseExtra = [];
+      if (th.urlhaus?.items?.length) {
+        abuseExtra.push(`<div class="tac-section-title">URLhaus Canlı Zararlı URL’ler (${fmt(th.urlhaus.count)})</div>` +
+          th.urlhaus.items.slice(0, 6).map((u) => `<div class="tac-card"><div class="tac-card-top"><span class="tac-card-title">${escapeHtml(u.host || u.url)}</span><span class="tac-badge tac-badge-crit">${escapeHtml(u.threat)}</span></div><div class="tac-card-meta"><span>${escapeHtml(u.status)}</span>${u.dateAdded ? `<span>· ${escapeHtml(u.dateAdded)}</span>` : ''}</div></div>`).join(''));
+      }
+      if (th.threatfox?.items?.length) {
+        abuseExtra.push(`<div class="tac-section-title">ThreatFox Canlı IOC’ler (${fmt(th.threatfox.count)})</div>` +
+          th.threatfox.items.slice(0, 6).map((x) => `<div class="tac-card"><div class="tac-card-top"><span class="tac-card-title">${escapeHtml(x.ioc)}</span><span class="tac-badge tac-badge-warn">${escapeHtml(x.malware)}</span></div><div class="tac-card-meta"><span>${escapeHtml(x.iocType || '')}</span>${x.confidence != null ? `<span>· Güven %${x.confidence}</span>` : ''}</div></div>`).join(''));
+      }
       bodyEl.innerHTML = `
         ${kpi}
         ${feodoSummary}
+        ${abuseExtra.join('')}
         <div class="tac-section-title">Konumlandırılmış Canlı Tehdit & Tor Düğümleri (Tıkla → Odaklan)</div>
         ${markerCards || '<div class="tac-empty">Haritalanmış tehdit düğümü bulunamadı.</div>'}
       `;
@@ -214,6 +227,91 @@ export function createCyberDrawer(ctx, store, opts = {}) {
           if (ctx.selection) ctx.selection.select('cyber-threat', m.id, true);
           else ctx.flyTo(m.lat, m.lon, 6e5);
         });
+      });
+    } else if (activeTab === 'bgp') {
+      const tr = data.ripestat?.latest;
+      const trCard = tr ? `
+        <div class="tac-kpi-grid">
+          <div class="tac-kpi"><span class="tac-kpi-val">${fmt(tr.asnsRouted || 0)}</span><span class="tac-kpi-lbl">TR Aktif ASN</span></div>
+          <div class="tac-kpi"><span class="tac-kpi-val">${fmt(tr.v4Prefixes || 0)}</span><span class="tac-kpi-lbl">TR IPv4 Önek</span></div>
+          <div class="tac-kpi"><span class="tac-kpi-val">${fmt(tr.v6Prefixes || 0)}</span><span class="tac-kpi-lbl">TR IPv6 Önek</span></div>
+        </div>
+      ` : '<div class="tac-card"><div class="tac-card-desc">RIPEstat TR yönlendirme özeti şu an alınamadı.</div></div>';
+
+      let resultHtml = '';
+      if (bgpState?.loading) {
+        resultHtml = `<div class="tac-lookup-box">RIPEstat canlı sorgulanıyor: <b>${escapeHtml(bgpQuery)}</b>…</div>`;
+      } else if (bgpState?.error) {
+        resultHtml = `<div class="tac-lookup-box err">${escapeHtml(bgpState.error)}</div>`;
+      } else if (bgpState?.data) {
+        const r = bgpState.data;
+        if (r.kind === 'ip') {
+          const geoTxt = r.geo ? [r.geo.city, r.geo.country || r.geo.countryCode].filter(Boolean).join(', ') : 'Konum yok';
+          resultHtml = `
+            <div class="tac-lookup-box ok">
+              <div class="tac-lookup-head"><span><b>${escapeHtml(r.query)}</b> · ${escapeHtml(r.primaryAsn || 'ASN yok')}</span><span class="tac-badge tac-badge-live">RIPEstat CANLI</span></div>
+              <div class="tac-lookup-meta">Önek: <code>${escapeHtml(r.prefix || '—')}</code> · Kurum: ${escapeHtml(r.holder || r.geo?.isp || '—')}<br/>Konum: ${escapeHtml(geoTxt)} ${r.geo ? '<button type="button" class="tac-mini-btn" id="tac-bgp-fly">⌖ Odaklan</button>' : ''}</div>
+            </div>`;
+        } else if (r.kind === 'asn') {
+          const prefs = (r.samplePrefixes || []).slice(0, 8).map((p) => `<code>${escapeHtml(p)}</code>`).join(' ');
+          resultHtml = `
+            <div class="tac-lookup-box ok">
+              <div class="tac-lookup-head"><span><b>${escapeHtml(r.asn)}</b> · ${escapeHtml(r.holder)}</span><span class="tac-badge tac-badge-live">RIPEstat CANLI</span></div>
+              <div class="tac-lookup-meta">Durum: <b>${r.announced ? 'Anons Ediliyor' : 'Pasif'}</b> · IPv4: <b>${fmt(r.v4PrefixCount || 0)}</b> · IPv6: <b>${fmt(r.v6PrefixCount || 0)}</b>${prefs ? `<div class="tac-prefix-row">${prefs}</div>` : ''}</div>
+            </div>`;
+        } else if (r.kind === 'country') {
+          resultHtml = `
+            <div class="tac-lookup-box ok">
+              <div class="tac-lookup-head"><span><b>${escapeHtml(r.countryName)} (${escapeHtml(r.query)})</b></span><span class="tac-badge tac-badge-live">RIPEstat CANLI</span></div>
+              <div class="tac-lookup-meta">ASN: <b>${fmt(r.asnsRouted || 0)}</b> · IPv4: <b>${fmt(r.v4Prefixes || 0)}</b> · IPv6: <b>${fmt(r.v6Prefixes || 0)}</b> ${r.geo ? '<button type="button" class="tac-mini-btn" id="tac-bgp-fly">⌖ Odaklan</button>' : ''}</div>
+            </div>`;
+        }
+      }
+
+      bodyEl.innerHTML = `
+        <div class="tac-section-title">Türkiye BGP Yönlendirme Sağlığı (RIPEstat)</div>
+        ${trCard}
+        <div class="tac-section-title">Canlı IP / ASN / Ülke BGP Sorgula</div>
+        <form class="tac-bgp-form" id="tac-bgp-form">
+          <input type="text" id="tac-bgp-input" value="${escapeHtml(bgpQuery)}" placeholder="AS9121, 1.1.1.1 veya TR…" autocomplete="off" spellcheck="false" />
+          <button type="submit" class="tac-mini-btn primary">Sorgula</button>
+        </form>
+        <div class="tac-quick-chips">
+          <button type="button" class="tac-chip" data-q="AS9121">AS9121 (TTNet)</button>
+          <button type="button" class="tac-chip" data-q="AS34984">AS34984 (Superonline)</button>
+          <button type="button" class="tac-chip" data-q="AS13335">AS13335 (Cloudflare)</button>
+          <button type="button" class="tac-chip" data-q="1.1.1.1">1.1.1.1</button>
+        </div>
+        ${resultHtml}
+      `;
+
+      const runBgp = async (val) => {
+        const q = String(val || '').trim();
+        if (!q) return;
+        bgpQuery = q;
+        bgpState = { loading: true, data: null, error: null };
+        render();
+        try {
+          const res = await fetch(`/api/cyber?lookup=${encodeURIComponent(q)}`);
+          const json = await res.json();
+          bgpState = res.ok && json.ok
+            ? { loading: false, data: json, error: null }
+            : { loading: false, data: null, error: json.error || `HTTP ${res.status}` };
+        } catch (err) {
+          bgpState = { loading: false, data: null, error: err?.message || 'Ağ hatası' };
+        }
+        render();
+      };
+
+      const form = bodyEl.querySelector('#tac-bgp-form');
+      const inp = bodyEl.querySelector('#tac-bgp-input');
+      form?.addEventListener('submit', (e) => { e.preventDefault(); runBgp(inp?.value); });
+      bodyEl.querySelectorAll('.tac-chip').forEach((ch) => {
+        ch.addEventListener('click', () => runBgp(ch.dataset.q));
+      });
+      bodyEl.querySelector('#tac-bgp-fly')?.addEventListener('click', () => {
+        const g = bgpState?.data?.geo;
+        if (g && g.lat != null) ctx.flyTo(g.lat, g.lon, bgpState.data.kind === 'country' ? 1_800_000 : 120_000);
       });
     } else {
       const rows = Object.entries(sources).map(([, s]) => {
