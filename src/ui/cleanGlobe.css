@@ -1,0 +1,105 @@
+/* Clean Globe + Nadir UX */
+.c-cloud { background: #e8f1f7; box-shadow: 0 0 6px rgba(232, 241, 247, .7); }
+
+.clean-globe-bar { display: flex; gap: 6px; margin: 0 0 12px; }
+.clean-globe-bar button {
+  flex: 1; font: inherit; font-size: 10px; letter-spacing: .06em; cursor: pointer;
+  padding: 7px 6px; color: #dfeaf0; background: rgba(255, 255, 255, .03);
+  border: 1px solid rgba(200, 220, 235, .22);
+}
+.clean-globe-bar button:hover { border-color: rgba(230, 240, 250, .55); color: #fff; }
+#god-mode-btn.on { border-color: rgba(255, 70, 80, .8); color: #ff6b75; background: rgba(255, 50, 60, .08); }
+
+/* Command bar: compact dark glass, top-right under the topbar */
+#cmd-bar {
+  position: fixed; top: 54px; right: 12px; z-index: 7;
+  display: flex; align-items: center; gap: 6px;
+  width: min(340px, calc(100vw - 24px)); height: 32px; padding: 0 6px 0 10px;
+  background: rgba(6, 9, 14, .72); border: 1px solid rgba(210, 225, 240, .18);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  font-family: inherit;
+}
+#cmd-bar:focus-within { border-color: rgba(230, 240, 250, .5); }
+#cmd-bar .cmd-ico { color: rgba(220, 230, 240, .55); font-size: 11px; }
+#cmd-bar input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: none;
+  color: #e6eef4; font: inherit; font-size: 11px; letter-spacing: .02em;
+}
+#cmd-bar input::placeholder { color: rgba(200, 214, 226, .45); }
+#cmd-bar button { background: transparent; border: 0; color: rgba(220, 230, 240, .7); font: inherit; cursor: pointer; padding: 0 4px; }
+
+#cmd-toast {
+  position: fixed; left: 50%; top: 94px; transform: translateX(-50%); z-index: 61;
+  max-width: min(560px, calc(100vw - 24px)); padding: 6px 12px;
+  background: rgba(6, 9, 14, .82); border: 1px solid rgba(210, 225, 240, .2);
+  color: #e6eef4; font-size: 11px; letter-spacing: .04em; pointer-events: none;
+  backdrop-filter: blur(12px);
+}
+
+/* GOD MODE tactical frame */
+#god-frame { position: fixed; inset: 0; pointer-events: none; z-index: 6; }
+#god-frame[hidden] { display: none; }
+#god-frame i { position: absolute; width: 38px; height: 38px; border: 2px solid rgba(255, 58, 70, .85); }
+#god-frame i.tl { top: 56px; left: 14px; border-right: 0; border-bottom: 0; }
+#god-frame i.tr { top: 56px; right: 14px; border-left: 0; border-bottom: 0; }
+#god-frame i.bl { bottom: 14px; left: 14px; border-right: 0; border-top: 0; }
+#god-frame i.br { bottom: 14px; right: 14px; border-left: 0; border-top: 0; }
+#god-frame .god-label {
+  position: absolute; top: 60px; left: 60px; color: rgba(255, 80, 90, .9);
+  font-size: 10px; letter-spacing: .22em;
+}
+.god-target {
+  position: fixed; width: 26px; height: 26px; margin: -13px 0 0 -13px;
+  border: 1px solid rgba(255, 70, 80, .9);
+  box-shadow: 0 0 8px rgba(255, 60, 70, .35);
+}
+.god-target b { position: absolute; top: -13px; left: 27px; font-size: 9px; color: #ff6b75; font-weight: 500; }
+.god-count { position: fixed; left: 60px; bottom: 22px; color: rgba(255, 90, 100, .85); font-size: 10px; letter-spacing: .18em; }
+
+/* Minimal telemetry */
+#hud .cam { letter-spacing: .06em; }
+
+@media (max-width: 768px) {
+  #cmd-bar { top: calc(52px + env(safe-area-inset-top, 0px)); right: 8px; left: auto; width: min(250px, calc(100vw - 60px)); height: 30px; }
+  #cmd-toast { top: calc(90px + env(safe-area-inset-top, 0px)); }
+  #god-frame .god-label { top: 88px; left: 18px; }
+  #god-frame i.tl, #god-frame i.tr { top: 86px; }
+}
+
+/* ── Mobile overlap fix: bottom quick-action dock stays ONE horizontal scrollable row ── */
+@media (max-width: 768px) {
+  #tac-dock {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    scrollbar-width: none !important;
+    white-space: nowrap !important;
+    justify-content: flex-start !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  #tac-dock::-webkit-scrollbar { display: none !important; }
+  #tac-dock .tac-btn { flex: 0 0 auto !important; white-space: nowrap !important; }
+  /* Nearby CCTV dock sits above the single-row dock + telemetry + ticker */
+  #nc-dock,
+  #nc-dock.panel-open {
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 40 !important;
+  }
+}
+
+/* News ticker uses display:flex which overrode the [hidden] attribute */
+#ticker[hidden] { display: none !important; }
+
+/* Command bar must not overlap the alerts button (top-right) */
+@media (min-width: 769px) {
+  #cmd-bar { right: 150px; }
+}
+@media (max-width: 768px) {
+  #cmd-bar { top: calc(92px + env(safe-area-inset-top, 0px)); right: 8px; left: 8px; width: auto; }
+  #cmd-toast { top: calc(130px + env(safe-area-inset-top, 0px)); }
+}
+
+/* Desktop: keep Nearby CCTV dock clear of the bottom quick-action dock */
+@media (min-width: 769px) {
+  #nc-dock { bottom: 112px !important; }
+}

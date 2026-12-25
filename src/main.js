@@ -11,6 +11,7 @@ import { createSelection } from './core/selection.js';
 import { createViewMode } from './core/viewmode.js';
 import { RELIABILITY } from './core/net.js';
 import { registerSpecialistLayers } from './layers/index.js';
+import { initCleanGlobe } from './ui/cleanGlobe.js';
 import { createAircraft3DManager, altitudeCesiumColor, drawAltitudeTrail, resolveAircraftModelKey } from './layers/aerosat/aircraftModels.js';
 import { twoline2satrec, propagate, gstime, eciToEcf, eciToGeodetic, degreesLat, degreesLong } from 'satellite.js';
 
@@ -699,7 +700,7 @@ function bindExistingCheckbox(id, cbId) {
 function registerCoreLayers() {
   registry.registerLayer({
     id: 'flights', name: 'Uçuşlar', category: 'aviation', dotClass: 'c-flight',
-    sourceBadge: 'OpenSky / adsb.lol', reliabilityLabel: RELIABILITY.LIVE, defaultOn: true, mobileDefault: true,
+    sourceBadge: 'OpenSky / adsb.lol', reliabilityLabel: RELIABILITY.LIVE, defaultOn: false, mobileDefault: false,
     existingCheckboxId: 'l-flights', existingCountId: 'n-flights', existingFeedId: 'feed-flights',
     count: () => { let n = 0; for (const f of flights.values()) if (f.bb.show || f._hiddenBy3D) n++; return n; },
     toggle: (on) => { $('l-flights').checked = on; $('l-flights').onchange(); },
@@ -707,7 +708,7 @@ function registerCoreLayers() {
   });
   registry.registerLayer({
     id: 'sats', name: 'Uydular', category: 'space', dotClass: 'c-sat',
-    sourceBadge: 'CelesTrak', reliabilityLabel: RELIABILITY.LIVE, defaultOn: true, mobileDefault: true,
+    sourceBadge: 'CelesTrak', reliabilityLabel: RELIABILITY.LIVE, defaultOn: false, mobileDefault: false,
     existingCheckboxId: 'l-sats', existingCountId: 'n-sats', existingFeedId: 'feed-sats',
     count: () => ($('l-sats').checked ? sats.filter((s) => !s.dead).length : 0),
     toggle: (on) => { $('l-sats').checked = on; $('l-sats').onchange(); },
@@ -715,7 +716,7 @@ function registerCoreLayers() {
   });
   registry.registerLayer({
     id: 'quakes', name: 'Depremler (24s)', category: 'seismic', dotClass: 'c-quake',
-    sourceBadge: 'USGS', reliabilityLabel: RELIABILITY.LIVE, defaultOn: true, mobileDefault: true,
+    sourceBadge: 'USGS', reliabilityLabel: RELIABILITY.LIVE, defaultOn: false, mobileDefault: false,
     existingCheckboxId: 'l-quakes', existingCountId: 'n-quakes', existingFeedId: 'feed-quakes',
     count: () => ($('l-quakes').checked ? quakes.size : 0),
     toggle: (on) => { $('l-quakes').checked = on; $('l-quakes').onchange(); },
@@ -779,6 +780,7 @@ selection.addEmptyClickHandler((pos, selFn) => extras.onEmptyClick(pos, selFn));
 registerCoreLayers();
 registerSpecialistLayers(ctx, registry);
 registry.initAll();
+try { initCleanGlobe(ctx, registry); } catch (e) { console.warn('[cleanGlobe]', e); }
 
 hud(); loadFlights(); loadSats(); loadQuakes();
 

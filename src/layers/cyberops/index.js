@@ -123,8 +123,8 @@ export function register(ctx, registry) {
     color: '#ff2a4d',
     sourceBadge: 'IODA · BGP',
     reliabilityLabel: RELIABILITY.LIVE,
-    defaultOn: true,
-    mobileDefault: true,
+    defaultOn: false,
+    mobileDefault: false,
     refreshMs: 5 * 60_000,
     async init() {
       store.subscribe((d) => {
@@ -248,7 +248,7 @@ export function register(ctx, registry) {
     color: '#ffb800',
     sourceBadge: 'Feodo · ET · Tor',
     reliabilityLabel: RELIABILITY.LIVE,
-    defaultOn: true,
+    defaultOn: false,
     mobileDefault: false,
     refreshMs: 10 * 60_000,
     async init() {

@@ -4,6 +4,7 @@
 .cesium-viewer-bottom,.cesium-widget-credits{opacity:.55;font-size:10px!important}
 #globe.nvg canvas{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3.2) brightness(1.15) contrast(1.15)}
 #globe.flir canvas{filter:grayscale(1) contrast(1.6) brightness(1.05) invert(.08)}
+#globe.toon canvas{filter:contrast(1.5) saturate(1.45) brightness(1.04)}
 #globe.crt canvas{filter:saturate(1.6) contrast(1.2) hue-rotate(-10deg)}
 #scanlines{pointer-events:none;position:fixed;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);mix-blend-mode:multiply;opacity:.5;z-index:2}
 #topbar{position:fixed;top:0;left:0;right:0;height:46px;display:flex;align-items:center;gap:18px;padding:0 16px;background:linear-gradient(180deg,rgba(3,6,10,.95),rgba(3,6,10,.55));border-bottom:1px solid var(--line);z-index:5}
