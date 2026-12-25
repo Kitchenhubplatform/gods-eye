@@ -1,9 +1,12 @@
 // Specialist domain: Maritime · Deniz & Altyapı (maritime)
-// Registers maritime layers into the central registry (group: 'maritime') without editing main.js or index.html.
+// Registers maritime & global infrastructure layers into the central registry (group: 'maritime').
 
 import { createAisLayer, AIS_LABEL } from './ais.js';
 import { createChokepointsLayer } from './chokepoints.js';
 import { createCablesLayer } from './cables.js';
+import { createIxpLayer } from './ixp.js';
+import { createPortsLayer } from './ports.js';
+import { createEnergyLayer } from './energy.js';
 
 export function register(ctx, registry) {
   const ais = createAisLayer(ctx);
@@ -74,5 +77,68 @@ export function register(ctx, registry) {
     getPosition: cables.getPosition,
     search: cables.search,
     count: cables.count,
+  });
+
+  const ixp = createIxpLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-ixp',
+    group: 'maritime',
+    name: 'İnternet Değişim Noktaları (IXP)',
+    icon: '⇄',
+    color: '#c77dff',
+    sourceBadge: 'PeeringDB',
+    reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+    defaultOn: false,
+    mobileDefault: false,
+    subHtml: ixp.subHtml,
+    init: ixp.init,
+    enable: ixp.enable,
+    disable: ixp.disable,
+    pick: ixp.pick,
+    getPosition: ixp.getPosition,
+    search: ixp.search,
+    count: ixp.count,
+  });
+
+  const ports = createPortsLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-ports',
+    group: 'maritime',
+    name: 'Küresel büyük limanlar',
+    icon: '🚢',
+    color: '#38bdf8',
+    sourceBadge: 'Natural Earth',
+    reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+    defaultOn: false,
+    mobileDefault: false,
+    subHtml: ports.subHtml,
+    init: ports.init,
+    enable: ports.enable,
+    disable: ports.disable,
+    pick: ports.pick,
+    getPosition: ports.getPosition,
+    search: ports.search,
+    count: ports.count,
+  });
+
+  const energy = createEnergyLayer(ctx);
+  registry.registerLayer({
+    id: 'maritime-energy',
+    group: 'maritime',
+    name: 'Stratejik enerji santralleri',
+    icon: '⚡',
+    color: '#ff4d6d',
+    sourceBadge: 'WRI GPPD',
+    reliabilityLabel: ctx.RELIABILITY.OPEN_DATA,
+    defaultOn: false,
+    mobileDefault: false,
+    subHtml: energy.subHtml,
+    init: energy.init,
+    enable: energy.enable,
+    disable: energy.disable,
+    pick: energy.pick,
+    getPosition: energy.getPosition,
+    search: energy.search,
+    count: energy.count,
   });
 }
