@@ -1025,3 +1025,30 @@ html.tac-zen #tac-zen-reticle {
   width: 100%;
   transform: translateY(-50%);
 }
+
+/* Mobile globe parity: keep the bottom HUD compact so the Earth stays the hero. */
+@media (max-width: 768px) {
+  #tac-dock {
+    flex-wrap: wrap !important;
+    gap: 4px !important;
+    justify-content: center !important;
+    bottom: calc(46px + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: 0 !important;
+    overflow-x: visible !important;
+  }
+  #tac-dock .tac-btn {
+    min-height: 28px !important;
+    padding: 3px 7px !important;
+    font-size: 9px !important;
+    gap: 3px;
+  }
+  #tac-dock .tac-pill {
+    padding: 1px 4px;
+    font-size: 8px;
+  }
+  #hud {
+    min-height: 0 !important;
+    padding: 2px 8px !important;
+    font-size: 10px !important;
+  }
+}

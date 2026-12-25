@@ -86,15 +86,21 @@ export function createRealism(ctx, tokens) {
   const scene = viewer.scene, globe = scene.globe;
   const hasTiles = !!(tokens.ion || tokens.google);
   const basemaps = makeBasemaps(tokens);
-  const state = { mode: 'real', basemap: null, night: true, tiles3d: hasTiles, sunNow: true, tilesActive: false, terrainReady: false };
+  const state = { mode: 'real', basemap: null, night: false, tiles3d: hasTiles, sunNow: true, tilesActive: false, terrainReady: false };
   let baseLayer = null, labelsLayer = null, nightLayer = null, tileset = null, tilesetLoading = null, geocoder = null;
 
   // Sharp HiDPI rendering + MSAA + smooth camera controller inertia
   try {
-    viewer.resolutionScale = LOW_POWER ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.75);
+    if (LOW_POWER) {
+      viewer.useBrowserRecommendedResolution = false;
+      const dpr = window.devicePixelRatio || 1;
+      viewer.resolutionScale = Math.min(dpr, 2) / dpr;
+    } else {
+      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.75);
+    }
     if (!LOW_POWER && typeof scene.msaaSamples === 'number') scene.msaaSamples = 4;
-    globe.maximumScreenSpaceError = LOW_POWER ? 2.2 : 1.35;
-    globe.tileCacheSize = LOW_POWER ? 120 : 280;
+    globe.maximumScreenSpaceError = LOW_POWER ? 1.5 : 1.35;
+    globe.tileCacheSize = LOW_POWER ? 200 : 280;
     const ctrl = scene.screenSpaceCameraController;
     ctrl.inertiaSpin = 0.92;
     ctrl.inertiaTranslate = 0.92;
@@ -338,7 +344,8 @@ export function createRealism(ctx, tokens) {
     document.documentElement.classList.toggle('mode-real', real);
     document.documentElement.classList.toggle('mode-tactical', !real);
 
-    globe.enableLighting = real;
+    // Default is vivid daytime satellite imagery on every device. Night shading only when the user enables night lights.
+    globe.enableLighting = real && state.night;
     globe.dynamicAtmosphereLighting = real;
     globe.dynamicAtmosphereLightingFromSun = real;
     globe.showGroundAtmosphere = real || !LOW_POWER;
@@ -366,7 +373,7 @@ export function createRealism(ctx, tokens) {
     scene.fog.minimumBrightness = real ? 0.06 : 0.02;
 
     if (scene.highDynamicRangeSupported) {
-      scene.highDynamicRange = real && !LOW_POWER;
+      scene.highDynamicRange = real; // same vivid tone mapping on phones and desktop
     }
     scene.postProcessStages.bloom.enabled = false;
 
@@ -484,7 +491,7 @@ export function createRealism(ctx, tokens) {
     state, hasTiles, basemaps, tokens, get geocoder() { return geocoder; },
     setMode: applyMode, setBasemap, flyTo,
     setAutoBasemap(v) { ctx.autoBasemap = v; },
-    setNight(v) { state.night = v; applyNight(); ctx.requestRender(); },
+    setNight(v) { state.night = !!v; globe.enableLighting = state.mode === 'real' && state.night; applyNight(); ctx.requestRender(); },
     setTiles(v) { state.tiles3d = v; updateTiles(); ctx.requestRender(); },
     useGoogleGeocoder() { return !!geocoder; },
   };

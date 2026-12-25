@@ -83,11 +83,18 @@ try {
   throw e;
 }
 const scene = viewer.scene;
-viewer.resolutionScale = 1;
+// Phones: render at device pixels (capped at 2x) so the globe stays as sharp as desktop.
+if (LOW_POWER) {
+  viewer.useBrowserRecommendedResolution = false;
+  const dpr = window.devicePixelRatio || 1;
+  viewer.resolutionScale = Math.min(dpr, 2) / dpr;
+} else {
+  viewer.resolutionScale = 1;
+}
 scene.backgroundColor = Cesium.Color.BLACK;
 scene.fog.enabled = true;
 scene.postProcessStages.fxaa.enabled = !LOW_POWER && (scene.msaaSamples ?? 1) < 2;
-if (LOW_POWER) { scene.globe.maximumScreenSpaceError = 3; scene.globe.tileCacheSize = 60; }
+if (LOW_POWER) { scene.globe.maximumScreenSpaceError = 1.6; scene.globe.tileCacheSize = 160; }
 scene.renderError.addEventListener((_, err) => fatal('Grafik hatası', 'Çizim sırasında hata oluştu, sayfayı yenileyin. (' + (err?.message || err) + ')'));
 scene.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fatal('Grafik bağlamı kayboldu', 'Cihazın grafik belleği yetersiz kaldı. Sayfayı yenileyin; mümkünse daha az uydu (ör. “En parlaklar”) seçin.'); });
 // first frame rendered → hide loading screen
@@ -99,10 +106,24 @@ const realism = createRealism({ viewer, LOW_POWER, toast, requestRender, autoBas
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
 // Restore camera from URL hash (#lat,lon,altMeters[&m=2d]) or start over Türkiye.
+// Portrait screens have a narrow horizontal FOV, so pull the camera back until the full globe + atmosphere fits.
+function portraitGlobeAltitude() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (!(w < h)) return 14e6;
+  const frustum = viewer.camera.frustum;
+  const fovy = frustum.fovy || Cesium.Math.toRadians(60);
+  const aspect = frustum.aspectRatio || (w / Math.max(1, h));
+  const fovx = 2 * Math.atan(Math.tan(fovy / 2) * aspect);
+  const R = 6371000;
+  const halo = R * 1.10; // include atmospheric rim
+  const half = Math.max(0.08, (fovx / 2) * 0.88);
+  const dist = halo / Math.sin(half);
+  return Math.max(14e6, dist - R);
+}
 (function initCamera() {
   const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),([\d.]+)/);
   if (m) viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(+m[2], +m[1], +m[3]) });
-  else viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(33, 36, 14e6) });
+  else viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(33, 36, portraitGlobeAltitude()) });
 })();
 
 function cameraCenter() {
