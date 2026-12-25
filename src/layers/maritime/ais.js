@@ -14,6 +14,9 @@ export function createAisLayer(ctx) {
   let bills = null, vectors = null, labels = null;
   let enabled = false, entry = null, lastVia = '', lastUpdated = null, showLabels = false, lastError = null;
   const iconCache = new Map();
+  const ofacByImo = new Map();
+  const ofacByCall = new Map();
+  let ofacLoaded = false, ofacTotal = 0;
 
   function shipIcon(color) {
     if (iconCache.has(color)) return iconCache.get(color);
@@ -143,9 +146,26 @@ export function createAisLayer(ctx) {
     }
   }
 
+
+  async function ensureOfac() {
+    if (ofacLoaded || ctx.STATIC) return;
+    ofacLoaded = true;
+    try {
+      const d = await ctx.fetchJSON('/api/maritime?mode=sanctions', { timeoutMs: 20000, retries: 0, source: 'ofac-sdn' });
+      if (!d || !d.ok || !Array.isArray(d.rows)) return;
+      ofacTotal = d.totalSanctionedVessels || d.rows.length;
+      for (const r of d.rows) {
+        const rec = { entNum: r[0], name: r[1], imo: r[2], callSign: r[3], vesselType: r[4], flag: r[5], program: r[6], owner: r[7] };
+        if (rec.imo) ofacByImo.set(Number(rec.imo), rec);
+        if (rec.callSign) ofacByCall.set(String(rec.callSign).toUpperCase(), rec);
+      }
+    } catch {}
+  }
+
   async function enable() {
     enabled = true; ensureCollections(); setVisible(true);
     entry?.setStatus('warn', 'AIS BALTIK · Digitraffic yükleniyor…');
+    ensureOfac();
     await refresh();
   }
   function disable() {
@@ -191,6 +211,11 @@ export function createAisLayer(ctx) {
         ['Varış (destination)', v.destination ? esc(v.destination) : '—'],
         ['Çağrı işareti', v.callSign ? esc(v.callSign) : '—'],
         ['IMO', v.imo ? esc(v.imo) : '—'],
+        ['OFAC SDN Yaptırım', (() => {
+          const hit = (v.imo && ofacByImo.get(Number(v.imo))) || (v.callSign && ofacByCall.get(String(v.callSign).toUpperCase()));
+          if (hit) return '<span style="color:#ff4d6d;font-weight:700">⚠ EŞLEŞME: ' + esc(hit.name) + '</span> · ' + esc(hit.program || 'OFAC SDN') + (hit.flag ? ' (' + esc(hit.flag) + ')' : '');
+          return ofacTotal ? '<span style="color:#69f0ae">Temiz</span> (US Treasury OFAC SDN · ' + ofacTotal.toLocaleString('tr-TR') + ' gemi tarandı)' : 'Kontrol ediliyor…';
+        })()],
         ['Su çekimi (draft)', draught],
         ['Konum', v.lat.toFixed(4) + ', ' + v.lon.toFixed(4)],
         ['AIS zamanı', v.tsMs ? fmtTr(v.tsMs) + ' (' + ageText(v.tsMs) + ')' : '—'],

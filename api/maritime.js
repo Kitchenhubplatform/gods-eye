@@ -21,6 +21,7 @@ const TG = 'https://www.submarinecablemap.com/api/v3';
 const PDB = 'https://www.peeringdb.com/api';
 const NE_PORTS_URL = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_ports.geojson';
 const WRI_GPPD_URL = 'https://raw.githubusercontent.com/wri/global-power-plant-database/master/output_database/global_power_plant_database.csv';
+const OFAC_SDN_URL = 'https://www.treasury.gov/ofac/downloads/sdn.csv';
 const SLUG = /^[a-z0-9][a-z0-9-]{0,120}$/;
 
 // Bounding boxes for 7 strategic chokepoints (AISStream format: [[latMin, lonMin], [latMax, lonMax]])
@@ -41,6 +42,7 @@ let lpIndexCache = { at: 0, list: null };
 let ixpCache = { at: 0, body: null };
 let portsCache = { at: 0, body: null };
 let energyCache = { at: 0, body: null };
+let sanctionsCache = { at: 0, rows: null, byImo: null, fetchedAt: null };
 const detailCache = new Map();
 
 const AIS_TTL = 25_000;
@@ -349,6 +351,40 @@ async function buildEnergy() {
   return body;
 }
 
+
+async function loadSanctionedVessels() {
+  if (sanctionsCache.rows && Date.now() - sanctionsCache.at < INFRA_TTL) return sanctionsCache;
+  const csv = await getText(OFAC_SDN_URL, 20000);
+  const lines = csv.split(/\r?\n/);
+  const rows = [];
+  const byImo = {};
+  const cleanField = (v) => {
+    const t = String(v || '').trim();
+    return t === '-0-' ? '' : t;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line || (!line.includes('"vessel"') && !line.includes(',vessel,'))) continue;
+    const c = parseCsvFirstN(line, 12);
+    if (cleanField(c[2]).toLowerCase() !== 'vessel') continue;
+    const entNum = Number(c[0]) || i;
+    const name = cleanField(c[1]);
+    const program = cleanField(c[3]);
+    const callSign = cleanField(c[5]);
+    const vesselType = cleanField(c[6]);
+    const flag = cleanField(c[9]);
+    const owner = cleanField(c[10]);
+    const remarks = cleanField(c[11]);
+    const imoMatch = remarks.match(/IMO\s*(\d{6,8})/i);
+    const imo = imoMatch ? Number(imoMatch[1]) : null;
+    const row = [entNum, name, imo, callSign, vesselType, flag, program, owner];
+    rows.push(row);
+    if (imo) byImo[imo] = row;
+  }
+  sanctionsCache = { at: Date.now(), rows, byImo, fetchedAt: new Date().toISOString() };
+  return sanctionsCache;
+}
+
 async function landingIndex() {
   if (lpIndexCache.list && Date.now() - lpIndexCache.at < DETAIL_TTL) return lpIndexCache.list;
   const g = await getJSON(TG + '/landing-point/landing-point-geo.json', 12000);
@@ -395,6 +431,30 @@ export default async function handler(req, res) {
     try {
       const body = await buildPorts();
       return send(res, 200, body, { 'cache-control': 'public, s-maxage=86400, stale-while-revalidate=604800' });
+    } catch (e) {
+      return send(res, 502, { ok: false, error: e?.message || String(e), count: 0, rows: [] }, { 'cache-control': 'no-store' });
+    }
+  }
+  if (mode === 'sanctions') {
+    try {
+      const sc = await loadSanctionedVessels();
+      const qStr = String(q.get('q') || '').trim().toLowerCase();
+      const imoParam = Number(q.get('imo'));
+      let rows = sc.rows;
+      if (Number.isFinite(imoParam) && imoParam > 0) {
+        rows = sc.byImo[imoParam] ? [sc.byImo[imoParam]] : [];
+      } else if (qStr) {
+        rows = sc.rows.filter((r) => (r[1] + ' ' + (r[2] || '') + ' ' + r[3] + ' ' + r[5] + ' ' + r[6] + ' ' + r[7]).toLowerCase().includes(qStr)).slice(0, 60);
+      }
+      return send(res, 200, {
+        ok: true,
+        source: 'US Treasury OFAC SDN List (live)',
+        fetchedAt: sc.fetchedAt,
+        totalSanctionedVessels: sc.rows.length,
+        count: rows.length,
+        fields: ['entNum', 'name', 'imo', 'callSign', 'vesselType', 'flag', 'program', 'owner'],
+        rows,
+      }, { 'cache-control': 'public, s-maxage=21600, stale-while-revalidate=86400' });
     } catch (e) {
       return send(res, 502, { ok: false, error: e?.message || String(e), count: 0, rows: [] }, { 'cache-control': 'no-store' });
     }

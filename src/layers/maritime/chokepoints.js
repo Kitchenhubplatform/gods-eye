@@ -38,6 +38,21 @@ export const CHOKEPOINTS = [
     dims: 'Uzunluk ~82 km · havuzlu (kilitli) kanal; 2016\'da genişletilmiş Neo-Panamax havuzları',
     role: 'Atlas ve Pasifik okyanuslarını birleştiren yapay su yolu; Güney Amerika\'yı dolaşma zorunluluğunu ortadan kaldırır. Geçişler kuraklık dönemlerinde tatlı su kısıtlarından etkilenebilir.',
     cargo: 'Konteyner, LNG/LPG, dökme yük, araç taşıyıcıları.', route: 'ABD Doğu Kıyısı ↔ Asya; ABD kıyıları arası' },
+  { id: 'bab-el-mandeb', name: 'Babülmendep Boğazı', en: 'Bab el-Mandeb', lat: 12.60, lon: 43.33, height: 180000, heading: 0,
+    bounds: [43.00, 12.30, 43.65, 12.95],
+    dims: 'En dar yer ~26–30 km (Perim Adası ile iki kanal)',
+    role: 'Kızıldeniz ile Aden Körfezi/Hint Okyanusu arasındaki güney kapısı; Süveyş rotasını kullanan tüm gemiler buradan geçer.',
+    cargo: 'Konteyner, ham petrol, rafine ürünler, LNG.', route: 'Süveyş / Kızıldeniz ↔ Hint Okyanusu' },
+  { id: 'dover', name: 'Dover Boğazı', en: 'Strait of Dover', lat: 51.02, lon: 1.48, height: 140000, heading: 0,
+    bounds: [1.05, 50.80, 1.90, 51.25],
+    dims: 'En dar yer ~33 km · dünyanın en yoğun trafik ayrım şemalarından biri',
+    role: 'İngiliz Kanalı ile Kuzey Denizi arasındaki ana deniz yolu; Avrupa kıtası ile Birleşik Krallık liman trafiğinin kalbi.',
+    cargo: 'Konteyner, Ro-Ro, petrol ürünleri, feribot.', route: 'Atlas Okyanusu ↔ Kuzey Denizi (Rotterdam / Antwerp / Hamburg)' },
+  { id: 'good-hope', name: 'Ümit Burnu', en: 'Cape of Good Hope', lat: -34.36, lon: 18.47, height: 420000, heading: 0,
+    bounds: [17.80, -35.00, 19.30, -33.80],
+    dims: 'Açık okyanus geçiş koridoru · Süveyş/Kızıldeniz krizlerinde ana alternatif rota',
+    role: 'Atlas ve Hint okyanusları arasındaki ana güney rotası; Süveyş veya Babülmendep aksamalarında küresel konteyner ve tanker trafiği buraya yönelir.',
+    cargo: 'VLCC ham petrol tankerleri, konteyner, dökme yük.', route: 'Avrupa / Amerika ↔ Asya / Orta Doğu (Süveyş alternatifi)' },
 ];
 
 export function createChokepointsLayer(ctx) {
