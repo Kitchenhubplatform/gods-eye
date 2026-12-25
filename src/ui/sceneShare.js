@@ -124,6 +124,33 @@ export function createSceneControls(ctx, opts = {}) {
     }
   });
 
+
+  // Live spy-satellite TSİ / UTC clock + subtle Zen reticle (godseyeview.ai aesthetic)
+  const satClock = document.createElement("div");
+  satClock.id = "tac-sat-clock";
+  satClock.innerHTML = '<span class="dot"></span><span id="tac-sat-time">TSİ --:--:-- · UTC --:--:--</span>';
+  document.body.appendChild(satClock);
+
+  const reticle = document.createElement("div");
+  reticle.id = "tac-zen-reticle";
+  document.body.appendChild(reticle);
+
+  const satTimeEl = satClock.querySelector("#tac-sat-time");
+  function tickClock() {
+    const now = new Date();
+    const utc = now.toISOString().slice(11, 19);
+    let tsi = utc;
+    try {
+      tsi = new Intl.DateTimeFormat("tr-TR", {
+        timeZone: "Europe/Istanbul",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      }).format(now);
+    } catch {}
+    if (satTimeEl) satTimeEl.textContent = `TSİ ${tsi} · UTC ${utc}`;
+  }
+  tickClock();
+  setInterval(tickClock, 1000);
+
   setTimeout(restoreSceneFromHash, 700);
 
   return {

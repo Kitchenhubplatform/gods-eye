@@ -919,3 +919,108 @@ html.tac-zen #tac-dock:hover {
   color: #f4c430;
   background: rgba(24, 18, 4, 0.92);
 }
+
+/* === God's Eye View (godseyeview.ai) Spy-Satellite Hairline Aesthetic === */
+:root {
+  --tac-bg: rgba(4, 7, 11, 0.86);
+  --tac-border: rgba(255, 255, 255, 0.14);
+}
+#topbar {
+  background: linear-gradient(180deg, rgba(3, 5, 9, 0.94), rgba(3, 5, 9, 0.58)) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(12px);
+}
+#tac-dock .tac-btn {
+  border-radius: 3px !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  background: rgba(4, 7, 11, 0.86) !important;
+  letter-spacing: 0.11em;
+  font-size: 10.5px;
+  padding: 5px 9px;
+}
+#tac-dock .tac-btn:hover,
+#tac-dock .tac-btn.active {
+  border-color: rgba(0, 229, 255, 0.65) !important;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.18);
+}
+
+/* Razor-thin live TSİ / UTC & Satellite Telemetry Clock (bottom-right in Zen or top-right subtle) */
+#tac-sat-clock {
+  position: fixed;
+  right: 12px;
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  background: rgba(4, 7, 11, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: rgba(226, 240, 255, 0.88);
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+#tac-sat-clock .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  box-shadow: 0 0 8px #ff3b5c;
+}
+/* Shift below #ge-alert-btn when not in Zen mode so zero overlap */
+html:not(.tac-zen) #tac-sat-clock {
+  top: auto;
+  bottom: 112px;
+  right: 14px;
+}
+@media (max-width: 768px) {
+  #tac-sat-clock {
+    display: none;
+  }
+  html.tac-zen #tac-sat-clock {
+    display: inline-flex;
+    top: calc(50px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    right: 8px;
+  }
+}
+
+/* Faint spy-satellite center reticle only in Zen / Odak mode */
+#tac-zen-reticle {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 15;
+}
+html.tac-zen #tac-zen-reticle {
+  display: block;
+}
+#tac-zen-reticle::before,
+#tac-zen-reticle::after {
+  content: "";
+  position: absolute;
+  background: rgba(0, 229, 255, 0.35);
+}
+#tac-zen-reticle::before {
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+#tac-zen-reticle::after {
+  top: 50%;
+  left: 0;
+  height: 1px;
+  width: 100%;
+  transform: translateY(-50%);
+}
