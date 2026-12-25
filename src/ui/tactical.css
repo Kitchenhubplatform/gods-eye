@@ -800,3 +800,14 @@ html.has-ticker #ge-health-bar {
     display: none !important;
   }
 }
+
+/* Mobile topbar search fix: prevent #search input collapsing behind GİT button */
+@media (max-width: 768px) {
+  #topbar #search {
+    flex: 1 0 155px !important;
+    min-width: 155px !important;
+  }
+  #topbar #search input {
+    min-width: 96px !important;
+  }
+}
