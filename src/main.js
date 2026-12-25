@@ -10,6 +10,7 @@ import { createSelection } from './core/selection.js';
 import { createViewMode } from './core/viewmode.js';
 import { RELIABILITY } from './core/net.js';
 import { registerSpecialistLayers } from './layers/index.js';
+import { createAircraft3DManager, altitudeCesiumColor, drawAltitudeTrail, resolveAircraftModelKey } from './layers/aerosat/aircraftModels.js';
 import { twoline2satrec, propagate, gstime, eciToEcf, eciToGeodetic, degreesLat, degreesLong } from 'satellite.js';
 
 let extras = null;
@@ -24,7 +25,7 @@ function normAdsbLol(j) {
     if (a.lat == null || a.lon == null) continue;
     const ground = a.alt_baro === 'ground';
     const altFt = ground ? 0 : (a.alt_geom ?? a.alt_baro ?? 0);
-    rows.push([a.hex, (a.flight || '').trim(), '', a.lon, a.lat, Math.round(altFt * 0.3048), ground ? 1 : 0, (a.gs ?? 0) * 0.514444, a.track ?? a.true_heading ?? 0, (a.baro_rate ?? 0) * 0.00508, a.squawk || '', a.t || '', a.r || '']);
+    rows.push([a.hex, (a.flight || '').trim(), '', a.lon, a.lat, Math.round(altFt * 0.3048), ground ? 1 : 0, (a.gs ?? 0) * 0.514444, a.track ?? a.true_heading ?? 0, (a.baro_rate ?? 0) * 0.00508, a.squawk || '', a.t || '', a.r || '', a.category || '']);
   }
   return { source: 'adsb.lol', time: Math.floor((j.now || Date.now()) / 1000), rows, errors: [] };
 }
@@ -175,10 +176,44 @@ const planeImage = (() => {
   return c.toDataURL();
 })();
 const flightBillboards = scene.primitives.add(new Cesium.BillboardCollection({ scene }));
+const flightTrailLines = scene.primitives.add(new Cesium.PolylineCollection());
+const flightTrails = new Map(); // icao -> [{ lon, lat, alt, ts }]
 const flights = new Map(); // icao -> record
 let flightSource = '—';
-const COL_LOW = Cesium.Color.fromCssColorString('#5dff9b'), COL_HIGH = Cesium.Color.fromCssColorString('#ffb340');
-function flightColor(f) { return Cesium.Color.lerp(COL_LOW, COL_HIGH, Math.min(1, f.alt / 9000), new Cesium.Color()); }
+function flightColor(f) { return altitudeCesiumColor(Cesium, f.alt); }
+const flight3D = createAircraft3DManager({
+  Cesium,
+  scene,
+  viewer,
+  LOW_POWER,
+  pickKind: 'flight',
+  getSelectedKey: () => (selection.getSelected()?.kind === 'flight' ? selection.getSelected().key : null),
+});
+function recordCommercialTrail(icao, lon, lat, alt, now) {
+  let pts = flightTrails.get(icao);
+  if (!pts) { pts = []; flightTrails.set(icao, pts); }
+  const cutoff = now - 20 * 60 * 1000;
+  while (pts.length && pts[0].ts < cutoff) pts.shift();
+  const last = pts[pts.length - 1];
+  if (!last || Math.abs(lon - last.lon) > 0.0004 || Math.abs(lat - last.lat) > 0.0004 || Math.abs(alt - last.alt) > 60) {
+    pts.push({ lon, lat, alt: Math.max(50, alt || 0), ts: now });
+    if (pts.length > 16) pts.shift();
+  } else {
+    last.ts = now;
+  }
+}
+function rebuildFlightTrails() {
+  flightTrailLines.removeAll();
+  if (!$('l-flights').checked) return;
+  const sel = selection.getSelected();
+  if (sel?.kind === 'flight') {
+    const pts = flightTrails.get(sel.key);
+    if (pts && pts.length >= 2) drawAltitudeTrail(Cesium, flightTrailLines, pts, { isSelected: true });
+  }
+}
+function syncCommercial3D() {
+  flight3D.sync(flights.values(), { enabled: $('l-flights').checked, show3D: true, showNadir: true });
+}
 function flightVisible(f) { return $('l-flights').checked && !(f.ground && $('hide-ground').checked); }
 
 // Shared public CORS proxy → upstream rate limits (429) and occasional 502s; retry a few times with spacing.
@@ -207,7 +242,7 @@ async function loadFlightsInner() {
     const seen = new Set(); const now = Date.now();
     const sel = selection.getSelected();
     for (const r of d.rows) {
-      const [icao, callsign, country, lon, lat, alt, ground, vel, track, vrate, squawk, type, reg] = r;
+      const [icao, callsign, country, lon, lat, alt, ground, vel, track, vrate, squawk, type, reg, category = ''] = r;
       seen.add(icao);
       let f = flights.get(icao);
       if (!f) {
@@ -216,12 +251,17 @@ async function loadFlightsInner() {
           scaleByDistance: new Cesium.NearFarScalar(2e5, 1.0, 1.5e7, 0.45), position: Cesium.Cartesian3.fromDegrees(lon, lat, alt) });
         flights.set(icao, f);
       }
-      Object.assign(f, { callsign, country, lon, lat, alt: Math.max(0, alt || 0), ground: !!ground, vel, track, vrate, squawk, type, reg, t0: now, source: d.source });
+      const altSafe = Math.max(0, alt || 0);
+      Object.assign(f, { callsign, country, lon, lat, alt: altSafe, ground: !!ground, vel, track, vrate, squawk, type, reg, category, t0: now, source: d.source });
+      if (!ground) recordCommercialTrail(icao, lon, lat, altSafe, now);
       f.bb.rotation = -Cesium.Math.toRadians(track || 0);
+      f._hiddenBy3D = false;
       f.bb.show = flightVisible(f);
       if (!(sel?.kind === 'flight' && sel.key === icao)) f.bb.color = flightColor(f);
     }
-    for (const [icao, f] of flights) if (!seen.has(icao)) { flightBillboards.remove(f.bb); flights.delete(icao); }
+    for (const [icao, f] of flights) if (!seen.has(icao)) { flightBillboards.remove(f.bb); flights.delete(icao); flightTrails.delete(icao); }
+    syncCommercial3D();
+    rebuildFlightTrails();
     const warn = d.errors?.length ? 'warn' : 'ok';
     const text = `UÇUŞ · ${d.source} · ${fmt(d.rows.length)} · ${timeStr(new Date())}${STATIC ? ' (görüş alanı, 250 nm)' : d.errors?.length ? ' (yedek kaynak)' : ''}`;
     registry.setStatus('flights', warn, text, { reliabilityLabel: d.errors?.length ? RELIABILITY.DELAYED : RELIABILITY.LIVE });
@@ -235,7 +275,7 @@ function stepFlights() {
   if (!$('l-flights').checked) return;
   const now = Date.now();
   for (const f of flights.values()) {
-    if (!f.bb.show || f.ground || !f.vel) continue;
+    if ((!f.bb.show && !f._hiddenBy3D) || f.ground || !f.vel) continue;
     const dt = (now - f.t0) / 1000;
     if (dt > 45) continue;
     let lat = f.lat, lon = f.lon;
@@ -249,6 +289,7 @@ function stepFlights() {
     f.cur = { lat, lon };
     f.bb.position = Cesium.Cartesian3.fromDegrees(lon, lat, f.alt);
   }
+  flight3D.step(flights);
 }
 
 // ───────────────────────────── satellites ─────────────────────────────
@@ -358,8 +399,8 @@ async function loadQuakes() {
 // ───────────────────────────── selection pickers ─────────────────────────────
 selection.registerPicker('flight', {
   getPosition: (key) => flights.get(key)?.bb.position || null,
-  highlight: (key) => { const f = flights.get(key); if (f) { f.bb.color = Cesium.Color.WHITE; f.bb.scale = 0.75; } },
-  unhighlight: (key) => { const f = flights.get(key); if (f) { f.bb.color = flightColor(f); f.bb.scale = 0.42; } },
+  highlight: (key) => { const f = flights.get(key); if (f) { f.bb.color = Cesium.Color.WHITE; f.bb.scale = 0.75; syncCommercial3D(); rebuildFlightTrails(); } },
+  unhighlight: (key) => { const f = flights.get(key); if (f) { f.bb.color = flightColor(f); f.bb.scale = 0.42; syncCommercial3D(); rebuildFlightTrails(); } },
   info: (key) => {
     const f = flights.get(key); if (!f) return null;
     return {
@@ -374,6 +415,7 @@ selection.registerPicker('flight', {
         ['ICAO24', f.icao.toUpperCase()],
         ['Ülke', f.country || '—'],
         ['Tip / Tescil', [f.type, f.reg].filter(Boolean).join(' · ') || '—'],
+        ['3D Model', resolveAircraftModelKey(f.type, f.category) + (f.category ? ` (${f.category})` : '')],
         ['İrtifa', f.ground ? 'YERDE' : `${fmt(f.alt * 3.28084)} ft · ${fmt(f.alt)} m`],
         ['Hız', `${fmt(f.vel * 1.94384)} kt · ${fmt(f.vel * 3.6)} km/s`],
         ['Rota', `${fmt(f.track)}°`],
@@ -455,7 +497,7 @@ for (const kind of ['event', 'cam', 'dc', 'cable', 'station', 'rail', 'wx', 'lan
 // ───────────────────────────── HUD / counts ─────────────────────────────
 function counts() {
   requestRender();
-  let nf = 0; for (const f of flights.values()) if (f.bb.show) nf++;
+  let nf = 0; for (const f of flights.values()) if (f.bb.show || f._hiddenBy3D) nf++;
   const ns = $('l-sats').checked ? sats.filter((s) => !s.dead).length : 0;
   const nq = $('l-quakes').checked ? quakes.size : 0;
   $('n-flights').textContent = $('h-flights').textContent = fmt(nf);
@@ -549,8 +591,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { results.
 
 // ───────────────────────────── controls ─────────────────────────────
 $('panel-toggle').onclick = () => $('panel').classList.toggle('closed');
-$('l-flights').onchange = () => { for (const f of flights.values()) f.bb.show = flightVisible(f); if ($('l-flights').checked) loadFlights(); counts(); };
-$('hide-ground').onchange = () => { for (const f of flights.values()) f.bb.show = flightVisible(f); counts(); };
+$('l-flights').onchange = () => { for (const f of flights.values()) { f._hiddenBy3D = false; f.bb.show = flightVisible(f); } if ($('l-flights').checked) { loadFlights(); } else { flight3D.clear(); flightTrailLines.removeAll(); } counts(); };
+$('hide-ground').onchange = () => { for (const f of flights.values()) { f._hiddenBy3D = false; f.bb.show = flightVisible(f); } syncCommercial3D(); counts(); };
 $('flight-source').onchange = () => loadFlights();
 $('l-sats').onchange = () => { satPoints.show = orbitLines.show = $('l-sats').checked; counts(); };
 $('sat-group').onchange = () => loadSats();
@@ -602,7 +644,7 @@ function registerCoreLayers() {
     id: 'flights', name: 'Uçuşlar', category: 'aviation', dotClass: 'c-flight',
     sourceBadge: 'OpenSky / adsb.lol', reliabilityLabel: RELIABILITY.LIVE, defaultOn: true, mobileDefault: true,
     existingCheckboxId: 'l-flights', existingCountId: 'n-flights', existingFeedId: 'feed-flights',
-    count: () => { let n = 0; for (const f of flights.values()) if (f.bb.show) n++; return n; },
+    count: () => { let n = 0; for (const f of flights.values()) if (f.bb.show || f._hiddenBy3D) n++; return n; },
     toggle: (on) => { $('l-flights').checked = on; $('l-flights').onchange(); },
     refresh: () => loadFlights(),
   });
@@ -660,7 +702,10 @@ setInterval(() => {
 }, 1000);
 setInterval(loadFlights, STATIC ? 20000 : 15000);
 setInterval(loadQuakes, 5 * 60000);
-viewer.camera.moveEnd.addEventListener(() => { if (STATIC || $('flight-source').value === 'adsb' || String(flightSource).includes('adsb')) { clearTimeout(window.__mf); window.__mf = setTimeout(loadFlights, 800); } });
+viewer.camera.moveEnd.addEventListener(() => {
+  syncCommercial3D();
+  if (STATIC || $('flight-source').value === 'adsb' || String(flightSource).includes('adsb')) { clearTimeout(window.__mf); window.__mf = setTimeout(loadFlights, 800); }
+});
 if (LOW_POWER) {
   $('sat-group').value = 'visual';
   $('panel').classList.add('closed');

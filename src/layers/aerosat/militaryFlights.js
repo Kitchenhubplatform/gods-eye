@@ -4,6 +4,7 @@
 // Visual upgrade: glowing cyan trails/route arcs, tactical callouts, Canlı Kokpit HUD (cockpitHud.js)
 
 import { enterCockpitMode, exitCockpitHud } from './cockpitHud.js';
+import { createAircraft3DManager, drawAltitudeTrail, resolveAircraftModelKey } from './aircraftModels.js';
 
 const EMERGENCY_SQUAWKS = Object.freeze({
   '7500': { label: '7500 · UÇAK KAÇIRMA', short: '7500 HIJACK', color: '#ff2a45' },
@@ -79,8 +80,9 @@ function normDirectAdsb(acList, sourceTag) {
       Math.round(a.track ?? a.true_heading ?? 0),
       +((a.baro_rate ?? 0) * 0.00508).toFixed(1),
       String(a.squawk || ''),
-      a.t || '',
-      a.r || '',
+      String(a.t || '').trim().toUpperCase(),
+      String(a.r || '').trim().toUpperCase(),
+      String(a.category || '').trim().toUpperCase(),
       sourceTag,
     ]);
   }
@@ -157,10 +159,35 @@ export function registerMilitaryFlights(ctx, registry) {
 
   let filterMode = 'all'; // 'all' | 'mil' | 'sqk'
   let showAllTrails = false;
+  let show3DModels = true;
   let selectedIcao = null;
   let activeRouteIcao = null;
   let layerEnabled = false;
   let lastSource = 'adsb.lol+adsb.fi';
+
+  const mil3D = createAircraft3DManager({
+    Cesium,
+    scene,
+    viewer: ctx.viewer,
+    LOW_POWER: ctx.LOW_POWER,
+    pickKind: PICK_KIND,
+    getSelectedKey: () => selectedIcao,
+    tintColorFn: (rec, isSel) => (
+      isSel
+        ? Cesium.Color.WHITE
+        : Cesium.Color.fromCssColorString(rec.isEmergency ? '#ff3b5c' : '#ffb340')
+    ),
+  });
+  let milCamTimer = null;
+  const onMilCamMoveEnd = () => {
+    if (!layerEnabled) return;
+    clearTimeout(milCamTimer);
+    milCamTimer = setTimeout(() => {
+      if (!layerEnabled) return;
+      mil3D.sync(records.values(), { enabled: layerEnabled, show3D: show3DModels, showNadir: show3DModels });
+      ctx.requestRender();
+    }, 180);
+  };
 
   // Sleek dark compact tactical callout: "CALLSIGN · 420KT · 285°"
   function calloutText(d) {
@@ -247,18 +274,9 @@ export function registerMilitaryFlights(ctx, registry) {
       if (!pts || pts.length < 2) return;
       drawn.add(icao);
 
-      const positions = pts.map((p) => Cesium.Cartesian3.fromDegrees(p.lon, p.lat, p.alt));
-      // Glowing cyan trails (flights.webp style); emergency squawks keep a red glow for safety.
-      const baseCss = rec.isEmergency ? '#ff4d6d' : (isSelected ? '#7ff6ff' : '#2fd8ff');
-      trailLines.add({
-        positions,
-        width: isSelected ? 9 : 6,
-        arcType: Cesium.ArcType.GEODESIC,
-        material: Cesium.Material.fromType('PolylineGlow', {
-          color: Cesium.Color.fromCssColorString(baseCss).withAlpha(isSelected ? 0.98 : 0.8),
-          glowPower: isSelected ? 0.28 : 0.2,
-          taperPower: 0.6,
-        }),
+      drawAltitudeTrail(Cesium, trailLines, pts, {
+        isSelected,
+        isEmergency: rec.isEmergency,
       });
     };
 
@@ -390,10 +408,12 @@ export function registerMilitaryFlights(ctx, registry) {
     for (const rec of records.values()) {
       if (rec.isEmergency) emergCount++;
       const show = isVisible(rec);
+      rec._hiddenBy3D = false;
       rec.bb.show = show;
       if (rec.lbl) rec.lbl.show = show;
       if (show) visibleCount++;
     }
+    mil3D.sync(records.values(), { enabled: layerEnabled, show3D: show3DModels, showNadir: show3DModels });
     rebuildTrails();
     registry.setCount(LAYER_ID, visibleCount);
     const badgeEl = document.getElementById('aerosat-mil-sqk-stat');
@@ -468,7 +488,8 @@ export function registerMilitaryFlights(ctx, registry) {
         squawk: sqk,
         type: r[11] || '',
         reg: r[12] || '',
-        source: r[13] || [...usedSources].join('+') || 'adsb.lol+adsb.fi',
+        category: r[13] || '',
+        source: r[14] || [...usedSources].join('+') || 'adsb.lol+adsb.fi',
         isMilitary: true,
         isEmergency: !!EMERGENCY_SQUAWKS[sqk],
       });
@@ -497,7 +518,8 @@ export function registerMilitaryFlights(ctx, registry) {
           squawk: sqk,
           type: r[11] || '',
           reg: r[12] || '',
-          source: r[13] || 'adsb.lol/sqk',
+          category: r[13] || '',
+          source: r[14] || 'adsb.lol/sqk',
           isMilitary: false,
           isEmergency: true,
         });
@@ -642,6 +664,15 @@ export function registerMilitaryFlights(ctx, registry) {
         ctx.requestRender();
       });
     }
+    const m3dEl = document.getElementById('aerosat-mil-3d');
+    if (m3dEl && !m3dEl.dataset.bound) {
+      m3dEl.dataset.bound = '1';
+      m3dEl.checked = show3DModels;
+      m3dEl.addEventListener('change', () => {
+        show3DModels = m3dEl.checked;
+        applyVisibility();
+      });
+    }
     for (const [id, view] of [['aerosat-mil-cockpit', 'first'], ['aerosat-mil-chase', 'third']]) {
       const b = document.getElementById(id);
       if (b && !b.dataset.bound) {
@@ -673,7 +704,11 @@ export function registerMilitaryFlights(ctx, registry) {
       </select>
       <label style="display:flex;align-items:center;gap:6px;margin-top:4px;cursor:pointer;font-size:10.5px">
         <input type="checkbox" id="aerosat-mil-trails">
-        <span>Gözlemlenen uçuş izleri (canlı)</span>
+        <span>Gözlemlenen uçuş izleri (irtifa renkli)</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:3px;cursor:pointer;font-size:10.5px">
+        <input type="checkbox" id="aerosat-mil-3d" checked>
+        <span>3D .glb uçak modelleri + yer izdüşümü</span>
       </label>
       <span id="aerosat-mil-sqk-stat">Aktif acil squawk: bekleniyor…</span>
       <div style="display:flex;flex-wrap:wrap;margin-top:4px">
@@ -687,15 +722,19 @@ export function registerMilitaryFlights(ctx, registry) {
     async enable() {
       layerEnabled = true;
       wireControls();
+      ctx.viewer?.camera?.moveEnd?.addEventListener(onMilCamMoveEnd);
       applyVisibility();
       await refresh();
     },
     disable() {
       layerEnabled = false;
+      clearTimeout(milCamTimer);
+      ctx.viewer?.camera?.moveEnd?.removeEventListener(onMilCamMoveEnd);
       exitCockpitHud();
       selectedIcao = null;
       clearRouteGraphics();
       trailLines.removeAll();
+      mil3D.clear();
       applyVisibility();
       if (ctx.selection?.getSelected()?.kind === PICK_KIND) ctx.selection.deselect();
     },
@@ -777,6 +816,7 @@ export function registerMilitaryFlights(ctx, registry) {
         ['Dikey Hız', `${fmt(f.vrate * 196.85)} ft/dk`],
         ['Squawk', f.squawk ? `<strong>${escapeHtml(f.squawk)}</strong>${sqkInfo ? ' · ' + escapeHtml(sqkInfo.short) : ''}` : '—'],
         ['Gözlemlenen İz', trailPts.length > 1 ? `${trailPts.length} canlı nokta` : '1 nokta (birikiyor…)'],
+        ['3D Model', escapeHtml(resolveAircraftModelKey(f.type, f.category) + (f.category ? ` (${f.category})` : ''))],
         ['Konum', `${f.lat.toFixed(4)}, ${f.lon.toFixed(4)}`],
         ['Kaynak', escapeHtml(f.source + (cachedRoute?.found ? ' + adsbdb' : ''))],
         ['Harici Takip', `<a target="_blank" rel="noopener" href="https://globe.adsb.lol/?icao=${encodeURIComponent(f.icao)}">adsb.lol ↗</a> · <a target="_blank" rel="noopener" href="https://globe.adsb.fi/?icao=${encodeURIComponent(f.icao)}">adsb.fi ↗</a>`],
