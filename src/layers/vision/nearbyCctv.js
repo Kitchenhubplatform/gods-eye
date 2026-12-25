@@ -115,7 +115,8 @@ export function initNearbyCctv(ctx) {
     dockOpen: false,
     refPoint: null,
     brokenIds: new Set(),  // silently skipped for this session
-    candidatePool: [],     // ranked [{ c, d }] for current view
+    candidatePool: [],
+    nearestLive: [],     // ranked [{ c, d }] for current view
     slots: [],             // active slot controllers
     nearPts: null,
     clockTimer: null,
@@ -459,10 +460,20 @@ export function initNearbyCctv(ctx) {
       }
 
       const probeSrc = bust(url);
+      let frameSettled = false;
+      const frameTimer = setTimeout(() => {
+        if (!frameSettled && !slot.destroyed) {
+          frameSettled = true;
+          consecutiveFails++;
+          if (consecutiveFails >= 1) onFail();
+        }
+      }, 9000);
       targetImg.onload = () => {
-        if (slot.destroyed) return;
-        // Guard against 1x1 or tiny broken placeholder images
-        if (targetImg.naturalWidth < 60 || targetImg.naturalHeight < 40) {
+        clearTimeout(frameTimer);
+        if (frameSettled || slot.destroyed) return;
+        frameSettled = true;
+        const isIbbPlaceholder = Boolean(opts.ibbPlaceholder) && targetImg.naturalWidth === 340 && targetImg.naturalHeight === 213;
+        if (targetImg.naturalWidth < 60 || targetImg.naturalHeight < 40 || isIbbPlaceholder) {
           consecutiveFails++;
           if (consecutiveFails >= 1) onFail();
           return;
@@ -474,7 +485,9 @@ export function initNearbyCctv(ctx) {
         frontIsA = !frontIsA;
       };
       targetImg.onerror = () => {
-        if (slot.destroyed) return;
+        clearTimeout(frameTimer);
+        if (frameSettled || slot.destroyed) return;
+        frameSettled = true;
         consecutiveFails++;
         if (consecutiveFails >= 1) onFail();
       };
@@ -490,7 +503,7 @@ export function initNearbyCctv(ctx) {
   function startCameraOnSlot(slot, cam, onBroken) {
     if (slot.destroyed) return;
     const isIbb = cam.kind === 'ibb';
-    const ibbPreferSnap = isIbb && (cam.preferSnapshot === true || cam.streamLive === false) && Boolean(cam.image);
+    const ibbPreferSnap = isIbb && cam.preferSnapshot === true && Boolean(cam.image);
     const hasHls = Boolean(cam.stream && (cam.kind === 'hls' || (isIbb && !ibbPreferSnap)));
     const hasImg = Boolean(cam.image);
 
@@ -804,7 +817,17 @@ export function initNearbyCctv(ctx) {
     destroySlot(failedSlot);
 
     const activeIds = new Set(state.slots.filter((s) => !s.destroyed).map((s) => s.camId));
-    const replacement = state.candidatePool.find((x) => !state.brokenIds.has(x.c.id) && !activeIds.has(x.c.id));
+    let replacement = state.candidatePool.find((x) => !state.brokenIds.has(x.c.id) && !activeIds.has(x.c.id));
+    if (!replacement && state.nearestLive.length) {
+      const fb = state.nearestLive.find((c) => !state.brokenIds.has(c.id) && !activeIds.has(c.id));
+      if (fb) {
+        replacement = { c: fb, d: Number.isFinite(fb.distanceKm) ? fb.distanceKm : 0 };
+        const sub = dock?.querySelector('.nc-head-sub');
+        if (sub && !sub.textContent.includes('En yakın canlı')) {
+          sub.textContent = 'İBB HLS Türkiye IP gerektirir · En yakın canlı kameralar';
+        }
+      }
+    }
 
     if (replacement && dock && !dock.hidden) {
       const nextSlot = createCardElement(failedSlot.index, replacement);

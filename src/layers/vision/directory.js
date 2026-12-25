@@ -380,23 +380,31 @@ export function initCameraDirectory(ctx, camerasApi) {
       }
     };
 
-    // Seed with whatever is already in cameras layer
+    // Seed immediately with cached layer cameras + verified HLS/Austin so Directory never opens blank
     if (camerasApi?.getCameras) pushAll(camerasApi.getCameras());
+    if (byId.size === 0) {
+      pushAll(VERIFIED_HLS_CAMERAS);
+      pushAll(VERIFIED_AUSTIN_SEED);
+    }
+    state.cameras = [...byId.values()];
+    renderAll();
+
+    const fetchWithAbort = (url, ms = 10000) => {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), ms);
+      return fetch(url, { signal: ctl.signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => pushAll(d?.cameras))
+        .catch(() => {})
+        .finally(() => clearTimeout(t));
+    };
 
     const globalUrl = ctx.api('cameras?limit=350');
     const ibbUrl = ctx.api('cameras?source=ibb&limit=250');
 
     const tasks = [];
-    if (globalUrl) {
-      tasks.push(
-        fetch(globalUrl).then((r) => (r.ok ? r.json() : null)).then((d) => pushAll(d?.cameras)).catch(() => {}),
-      );
-    }
-    if (ibbUrl) {
-      tasks.push(
-        fetch(ibbUrl).then((r) => (r.ok ? r.json() : null)).then((d) => pushAll(d?.cameras)).catch(() => {}),
-      );
-    }
+    if (globalUrl) tasks.push(fetchWithAbort(globalUrl, 10000));
+    if (ibbUrl) tasks.push(fetchWithAbort(ibbUrl, 10000));
     await Promise.all(tasks);
 
     if (byId.size === 0) {

@@ -219,14 +219,15 @@ export function registerCamerasLayer(ctx, registry) {
 
     for (const c of cameras) {
       if (!Number.isFinite(c.lat) || !Number.isFinite(c.lon)) continue;
-      const isHls = c.kind === 'hls' && !!c.stream;
+      const isIbb = c.kind === 'ibb' || c.id.startsWith('ibb-');
+      const isHls = (c.kind === 'hls' || c.kind === 'ibb') && !!c.stream;
       const isEuroSnap = c.id.startsWith('tfl-') || c.id.startsWith('fi-');
       const isNyc = c.id.startsWith('nyc-');
       const isSg = c.id.startsWith('sg-');
       pts.add({
         position: pos(c.lat, c.lon, 45),
-        pixelSize: isHls ? 8 : 6,
-        color: isHls ? hlsCol : (isNyc ? nycCol : (isSg ? sgCol : (isEuroSnap ? euroSnapCol : austinCol))),
+        pixelSize: isHls || isIbb ? 8 : 6,
+        color: isHls ? hlsCol : (isIbb ? nycCol : (isNyc ? nycCol : (isSg ? sgCol : (isEuroSnap ? euroSnapCol : austinCol)))),
         outlineColor: isHls ? white : black,
         outlineWidth: isHls ? 2 : 1,
         id: { kind: 'vision-cam', key: c.id },
@@ -254,6 +255,7 @@ export function registerCamerasLayer(ctx, registry) {
       if (lastMeta.london) parts.push(`${fmt(lastMeta.london)} Londra`);
       if (lastMeta.finland) parts.push(`${fmt(lastMeta.finland)} Finlandiya`);
       if (lastMeta.singapore) parts.push(`${fmt(lastMeta.singapore)} Singapur`);
+      if (lastMeta.ibb) parts.push(`${fmt(lastMeta.ibb)} İstanbul`);
       if (lastMeta.austin) parts.push(`${fmt(lastMeta.austin)} Austin`);
       entry.setStatus(
         'ok',
