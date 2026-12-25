@@ -6,6 +6,7 @@ import { createNearbyScanner } from './nearby.js';
 import { createSensorSync } from './sensorSync.js';
 import { createCommandPalette } from './commandPalette.js';
 import { createSceneControls } from './sceneShare.js';
+import { createVoiceCommands } from './voiceCmd.js';
 
 let mounted = false;
 
@@ -37,6 +38,9 @@ export function initTacticalUI(ctx, registry, cyberStore) {
     <button type="button" class="tac-btn" id="tac-btn-share" title="Mevcut 3D kamera açısını ve sensör modunu tek bağlantıyla paylaş">
       <span>🔗 SAHNE</span>
     </button>
+    <button type="button" class="tac-btn" id="tac-btn-voice" title="Türkçe Sesli Küre Komutu (İstanbul'a uç, Termal, Odak modu, Siber aç)">
+      <span>🎙 SES</span>
+    </button>
     <button type="button" class="tac-btn" id="tac-btn-zen" title="Harita Odaklı Temiz Görünüm (H tuşu)">
       <span>▣ ODAK</span>
     </button>
@@ -58,6 +62,17 @@ export function initTacticalUI(ctx, registry, cyberStore) {
   });
   btnShare?.addEventListener('click', () => sceneCtrls.shareScene());
   btnZen?.addEventListener('click', () => sceneCtrls.toggleZen());
+  const btnVoice = dock.querySelector('#tac-btn-voice');
+  const voiceCmd = createVoiceCommands(ctx, {
+    registry,
+    sensorSync,
+    sceneCtrls,
+    onOpenCyber: () => cyberDrawer?.setOpen(true),
+    onOpenNearby: () => nearbyScanner?.setOpen(true),
+    onOpenSearch: () => commandPalette?.setOpen?.(true),
+    onState: (on) => btnVoice?.classList.toggle('active', on),
+  });
+  btnVoice?.addEventListener('click', () => voiceCmd.toggle());
 
   cyberDrawer = createCyberDrawer(ctx, cyberStore, {
     onToggle: (isOpen) => {
