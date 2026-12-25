@@ -2,7 +2,7 @@
 // Every stream below was deep-verified: manifest HTTP 200 (#EXTM3U) -> variant HTTP 200 -> no #EXT-X-ENDLIST -> media segment HTTP 200 + CORS.
 
 export const VERIFIED_HLS_CAMERAS = [
-  // ALLEYSONME verified open .m3u8 city cameras (4/188 passed deep segment + CORS verification)
+  // ALLEYSONME verified European live city cameras (deep-verified 200 + CORS *)
   {
     id: 'al-krakow-bracka',
     name: 'Krakow · Bracka Sokak',
@@ -39,19 +39,7 @@ export const VERIFIED_HLS_CAMERAS = [
     source: 'ALLEYSONME / Bergens Tidende',
     sourceUrl: 'https://www.bt.no/',
   },
-  {
-    id: 'al-keywest-whitehead',
-    name: 'Key West · Whitehead Street',
-    city: 'Key West, FL',
-    country: 'ABD',
-    lat: 24.5562,
-    lon: -81.8012,
-    stream: 'https://stream.resortcams.com/live-greenparrot/greenparrot2.stream/playlist.m3u8',
-    kind: 'hls',
-    source: 'ALLEYSONME / ResortCams',
-    sourceUrl: 'https://www.resortcams.com/',
-  },
-  // Caltrans CWWP2 verified live highway .m3u8 cameras (CORS * + segment HTTP 200)
+  // Caltrans CWWP2 verified open highway .m3u8 cameras (all 13 deep-verified HTTP 200 + CORS *)
   { id: 'cal-d1-eureka', name: 'US-101 · Eureka 5th & R St', city: 'Eureka, CA', country: 'ABD', lat: 40.8038, lon: -124.1534, stream: 'https://wzmedia.dot.ca.gov/D1/eureka_5th_r_320x240.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d3-hwy89', name: 'Hwy 89 · West River St (Truckee)', city: 'Truckee, CA', country: 'ABD', lat: 39.3147, lon: -120.2040, stream: 'https://wzmedia.dot.ca.gov/D3/89_West_River_St_PLA89_NB.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
   { id: 'cal-d3-sac50', name: 'Hwy 50 · Jefferson Blvd (Sacramento)', city: 'Sacramento, CA', country: 'ABD', lat: 38.5770, lon: -121.5252, stream: 'https://wzmedia.dot.ca.gov/D3/50_Jefferson_Blvd_YOL50_EB_2.stream/playlist.m3u8', kind: 'hls', source: 'Caltrans CWWP2', sourceUrl: 'https://cwwp2.dot.ca.gov/' },
@@ -76,16 +64,15 @@ export const VERIFIED_AUSTIN_SEED = [
   { id: 'austin-238', name: 'Lake Austin Blvd / Redbud Trl', city: 'Austin, TX', country: 'ABD', lat: 30.2921, lon: -97.7848, image: 'https://cctv.austinmobility.io/image/238.jpg', kind: 'snapshot', source: 'City of Austin Open Data', sourceUrl: 'https://data.austintexas.gov/Transportation-and-Mobility/Traffic-Cameras/b4k4-adkb' },
 ];
 
-// 14 deeply verified live TV & Radio HLS streams (manifest 200 + variant 200 + no #EXT-X-ENDLIST + segment 200 + CORS).
-// Note: TRT Radyo Haber is explicitly excluded because its variant ends with #EXT-X-ENDLIST and all .aac segments return 404.
+// Deep-verified Turkish & Global live news TV & radio HLS streams.
 export const VERIFIED_BROADCAST_STREAMS = [
-  // Turkish Live TV
-  { id: 'trthaber', name: 'TRT Haber', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'Ankara', country: 'Türkiye', lat: 39.9117, lon: 32.8543, source: 'TRT', sourceUrl: 'https://www.trthaber.com/', url: 'https://tv-trthaber.medya.trt.com.tr/master.m3u8' },
-  { id: 'trt1', name: 'TRT 1', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'Ankara', country: 'Türkiye', lat: 39.9085, lon: 32.8610, source: 'TRT', sourceUrl: 'https://www.trt1.com.tr/', url: 'https://tv-trt1.medya.trt.com.tr/master.m3u8' },
-  { id: 'trtavaz', name: 'TRT Avaz', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'Ankara', country: 'Türkiye', lat: 39.9150, lon: 32.8480, source: 'TRT', sourceUrl: 'https://www.trtavaz.com.tr/', url: 'https://tv-trtavaz.medya.trt.com.tr/master.m3u8' },
-  { id: 'halktv', name: 'Halk TV', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'İstanbul', country: 'Türkiye', lat: 41.0422, lon: 28.9869, source: 'Halk TV', sourceUrl: 'https://halktv.com.tr/', url: 'https://halktv-live.daioncdn.net/halktv/halktv.m3u8' },
-  // Global News Live TV
-  { id: 'trtworld', name: 'TRT World', group: 'Küresel Haber TV', kind: 'tv', lang: 'EN', city: 'İstanbul', country: 'Türkiye', lat: 41.0602, lon: 28.9877, source: 'TRT World', sourceUrl: 'https://www.trtworld.com/', url: 'https://tv-trtworld.medya.trt.com.tr/master.m3u8' },
+  // Turkish News & Public TV
+  { id: 'trthaber', name: 'TRT Haber', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'Ankara', country: 'Türkiye', lat: 39.9208, lon: 32.8541, source: 'TRT', sourceUrl: 'https://www.trthaber.com/', url: 'https://tv-trthaber.medya.trt.com.tr/master.m3u8' },
+  { id: 'trt1', name: 'TRT 1', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'Ankara', country: 'Türkiye', lat: 39.9280, lon: 32.8620, source: 'TRT', sourceUrl: 'https://www.trt1.com.tr/', url: 'https://tv-trt1.medya.trt.com.tr/master.m3u8' },
+  { id: 'trtavaz', name: 'TRT Avaz', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'Ankara', country: 'Türkiye', lat: 39.9140, lon: 32.8450, source: 'TRT', sourceUrl: 'https://www.trtavaz.com.tr/', url: 'https://tv-trtavaz.medya.trt.com.tr/master.m3u8' },
+  { id: 'halktv', name: 'Halk TV', group: 'Türkçe Canlı TV', kind: 'tv', lang: 'TR', city: 'İstanbul', country: 'Türkiye', lat: 41.0660, lon: 28.9940, source: 'Halk TV', sourceUrl: 'https://halktv.com.tr/', url: 'https://halktv-live.daioncdn.net/halktv/halktv.m3u8' },
+  // Global News TV
+  { id: 'trtworld', name: 'TRT World', group: 'Küresel Haber TV', kind: 'tv', lang: 'EN', city: 'İstanbul', country: 'Türkiye', lat: 41.0500, lon: 28.9900, source: 'TRT World', sourceUrl: 'https://www.trtworld.com/', url: 'https://tv-trtworld.medya.trt.com.tr/master.m3u8' },
   { id: 'aljazeera-en', name: 'Al Jazeera English', group: 'Küresel Haber TV', kind: 'tv', lang: 'EN', city: 'Doha', country: 'Katar', lat: 25.3176, lon: 51.4912, source: 'Al Jazeera', sourceUrl: 'https://www.aljazeera.com/', url: 'https://live-hls-apps-aje-fa.getaj.net/AJE/index.m3u8' },
   { id: 'dw-en', name: 'DW News (English)', group: 'Küresel Haber TV', kind: 'tv', lang: 'EN', city: 'Berlin', country: 'Almanya', lat: 52.5364, lon: 13.3858, source: 'Deutsche Welle', sourceUrl: 'https://www.dw.com/', url: 'https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8' },
   { id: 'dw-ar', name: 'DW Arabic', group: 'Küresel Haber TV', kind: 'tv', lang: 'AR', city: 'Bonn', country: 'Almanya', lat: 50.7176, lon: 7.1277, source: 'Deutsche Welle', sourceUrl: 'https://www.dw.com/', url: 'https://dwamdstream103.akamaized.net/hls/live/2015526/dwstream103/index.m3u8' },
@@ -99,6 +86,7 @@ export const VERIFIED_BROADCAST_STREAMS = [
 ];
 
 export const FILTERED_BROKEN_STREAMS = [
+  { id: 'al-keywest-whitehead', name: 'Key West · Whitehead Street', reason: 'Manifest HTTP 404 (25.12.2026 canlı sağlık kontrolünde ayıklandı)' },
   { id: 'radyohaber', name: 'TRT Radyo Haber', reason: 'Bayat #EXT-X-ENDLIST ve 404 .aac segmentleri' },
   { id: 'trtbelgesel', name: 'TRT Belgesel', reason: 'Manifest HTTP 404' },
 ];
@@ -108,23 +96,36 @@ function resolveUrl(base, rel) {
 }
 
 async function fetchTimed(url, timeoutMs, opts = {}) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...opts, signal: ctl.signal });
+    return await fetch(url, { ...opts, signal: c.signal });
   } finally {
     clearTimeout(t);
   }
 }
 
+async function mapPool(items, concurrency, fn) {
+  const out = new Array(items.length);
+  let idx = 0;
+  async function worker() {
+    while (idx < items.length) {
+      const i = idx++;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, items.length)) }, worker));
+  return out;
+}
+
 /**
- * Deep client-side HLS live verification:
- * manifest HTTP 200 (#EXTM3U) -> variant playlist -> reject #EXT-X-ENDLIST -> first media segment HTTP 200.
+ * Browser-side deep HLS live verification:
+ * manifest 200 (#EXTM3U) -> variant 200 -> no #EXT-X-ENDLIST -> segment 200.
  */
-export async function verifyHlsLive(url, timeoutMs = 6000) {
+export async function verifyHlsLive(url, timeoutMs = 5500) {
   try {
     const r1 = await fetchTimed(url, timeoutMs);
-    if (!r1.ok) return { ok: false, reason: `HTTP ${r1.status}` };
+    if (!r1.ok) return { ok: false, reason: `Manifest HTTP ${r1.status}` };
     let text = await r1.text();
     if (!text.includes('#EXTM3U')) return { ok: false, reason: 'Geçersiz #EXTM3U' };
     let baseUrl = url;
@@ -173,15 +174,42 @@ export async function verifyHlsLive(url, timeoutMs = 6000) {
   }
 }
 
+export async function verifySnapshotUrl(url, timeoutMs = 4500) {
+  try {
+    const r = await fetchTimed(url, timeoutMs, { method: 'HEAD' });
+    const ct = r.headers.get('content-type') || '';
+    if (r.ok && ct.includes('image')) return { ok: true, reason: 'CANLI (image 200)' };
+    return { ok: false, reason: `HTTP ${r.status}` };
+  } catch (err) {
+    return { ok: false, reason: err?.name === 'AbortError' ? 'Zaman aşımı' : (err?.message || 'Erişim hatası') };
+  }
+}
+
 export async function checkBroadcastHealth(streams, timeoutMs = 5500) {
-  const results = await Promise.all(
-    streams.map(async (s) => ({ stream: s, check: await verifyHlsLive(s.url, timeoutMs) })),
-  );
+  const results = await mapPool(streams, 6, async (s) => ({
+    stream: s,
+    check: await verifyHlsLive(s.url, timeoutMs),
+  }));
   const live = [];
   const broken = [];
   for (const item of results) {
     if (item.check.ok) live.push(item.stream);
     else broken.push({ ...item.stream, reason: item.check.reason });
+  }
+  return { live, broken, checkedAt: Date.now() };
+}
+
+export async function checkCameraHealth(cameras, { timeoutMs = 5500, concurrency = 6 } = {}) {
+  const results = await mapPool(cameras, concurrency, async (cam) => {
+    if (cam.stream) return { cam, check: await verifyHlsLive(cam.stream, timeoutMs) };
+    if (cam.image) return { cam, check: await verifySnapshotUrl(cam.image, Math.min(timeoutMs, 4500)) };
+    return { cam, check: { ok: false, reason: 'Akış URL yok' } };
+  });
+  const live = [];
+  const broken = [];
+  for (const item of results) {
+    if (item.check.ok) live.push(item.cam);
+    else broken.push({ ...item.cam, reason: item.check.reason });
   }
   return { live, broken, checkedAt: Date.now() };
 }

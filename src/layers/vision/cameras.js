@@ -1,8 +1,9 @@
-// Vision · Verified Public Live Cameras layer (Austin Open Data + verified ALLEYSONME & Caltrans .m3u8).
+// Vision · Verified Public Live Cameras layer:
+// ALLEYSONME (Europe) + Caltrans CWWP2 (CA) .m3u8 HLS + TfL London JamCams + Finland Digitraffic + City of Austin Open Data.
 // Public cameras only — no face recognition, no license plate reading, no person tracking.
 import { VERIFIED_HLS_CAMERAS, VERIFIED_AUSTIN_SEED } from './streams.js';
 
-const AUSTIN_DIRECT_API = 'https://data.austintexas.gov/resource/b4k4-adkb.json?$limit=200&camera_status=TURNED_ON';
+const AUSTIN_DIRECT_API = 'https://data.austintexas.gov/resource/b4k4-adkb.json?$limit=160&camera_status=TURNED_ON';
 const NEAR = 2.5e5;
 
 export function registerCamerasLayer(ctx, registry) {
@@ -12,7 +13,7 @@ export function registerCamerasLayer(ctx, registry) {
   let pts = null;
   let activeHls = null;
   let snapTimer = null;
-  let lastMeta = { hls: 0, austin: 0, alleysonme: 0, caltrans: 0 };
+  let lastMeta = { hls: 0, austin: 0, london: 0, finland: 0 };
 
   function pos(lat, lon, alt = 45) {
     return Cesium.Cartesian3.fromDegrees(lon, lat, alt);
@@ -33,7 +34,7 @@ export function registerCamerasLayer(ctx, registry) {
     }
   }
 
-  async function mountInlineHls(videoEl, statusEl, url, title) {
+  async function mountInlineHls(videoEl, statusEl, url) {
     cleanupPlayer();
     if (!videoEl) return;
     let Hls = null;
@@ -130,8 +131,8 @@ export function registerCamerasLayer(ctx, registry) {
       counts: {
         total: cameras.length,
         hls: VERIFIED_HLS_CAMERAS.length,
-        alleysonme: VERIFIED_HLS_CAMERAS.filter((c) => c.id.startsWith('al-')).length,
-        caltrans: VERIFIED_HLS_CAMERAS.filter((c) => c.id.startsWith('cal-')).length,
+        london: 0,
+        finland: 0,
         austin: austinCams.length,
       },
       cameras,
@@ -147,17 +148,19 @@ export function registerCamerasLayer(ctx, registry) {
     camsById.clear();
 
     const hlsCol = Cesium.Color.fromCssColorString('#00ffaa');
-    const snapCol = Cesium.Color.fromCssColorString('#ff4de6');
+    const euroSnapCol = Cesium.Color.fromCssColorString('#00e5ff');
+    const austinCol = Cesium.Color.fromCssColorString('#ff4de6');
     const white = Cesium.Color.WHITE;
     const black = Cesium.Color.BLACK;
 
     for (const c of cameras) {
       if (!Number.isFinite(c.lat) || !Number.isFinite(c.lon)) continue;
       const isHls = c.kind === 'hls' && !!c.stream;
+      const isEuroSnap = c.id.startsWith('tfl-') || c.id.startsWith('fi-');
       pts.add({
         position: pos(c.lat, c.lon, 45),
         pixelSize: isHls ? 8 : 6,
-        color: isHls ? hlsCol : snapCol,
+        color: isHls ? hlsCol : (isEuroSnap ? euroSnapCol : austinCol),
         outlineColor: isHls ? white : black,
         outlineWidth: isHls ? 2 : 1,
         id: { kind: 'vision-cam', key: c.id },
@@ -175,12 +178,18 @@ export function registerCamerasLayer(ctx, registry) {
       renderPoints(payload.cameras || []);
       lastMeta = payload.counts || {
         hls: (payload.cameras || []).filter((c) => c.kind === 'hls').length,
-        austin: (payload.cameras || []).filter((c) => c.kind === 'snapshot').length,
+        london: (payload.cameras || []).filter((c) => c.id.startsWith('tfl-')).length,
+        finland: (payload.cameras || []).filter((c) => c.id.startsWith('fi-')).length,
+        austin: (payload.cameras || []).filter((c) => c.id.startsWith('austin-')).length,
       };
       entry.setCount(camsById.size);
+      const parts = [`${fmt(lastMeta.hls || 0)} HLS`];
+      if (lastMeta.london) parts.push(`${fmt(lastMeta.london)} Londra`);
+      if (lastMeta.finland) parts.push(`${fmt(lastMeta.finland)} Finlandiya`);
+      if (lastMeta.austin) parts.push(`${fmt(lastMeta.austin)} Austin`);
       entry.setStatus(
         'ok',
-        `KAMERA · ${fmt(lastMeta.hls)} canlı HLS + ${fmt(lastMeta.austin)} Austin açık veri`,
+        `KAMERA · ${parts.join(' + ')}`,
         { reliability: payload.austinLive === false ? RELIABILITY.OPEN_DATA : RELIABILITY.LIVE },
       );
       if (pts) pts.show = entry.enabled;
@@ -196,12 +205,12 @@ export function registerCamerasLayer(ctx, registry) {
     name: 'Doğrulanmış Canlı Kameralar',
     category: 'camera',
     color: '#00ffaa',
-    sourceBadge: 'Austin · ALLEYSONME · Caltrans',
+    sourceBadge: 'HLS · Londra TfL · Finlandiya · Austin',
     reliabilityLabel: RELIABILITY.LIVE,
     defaultOn: false,
     mobileDefault: false,
     refreshMs: 10 * 60 * 1000,
-    subHtml: '<span>Yeşil: canlı .m3u8 HLS · Pembe: Austin anlık kamera · Yüz/plaka tanıma yok</span>',
+    subHtml: '<span>Yeşil: canlı .m3u8 HLS · Mavi: Londra/Finlandiya · Pembe: Austin · Yüz/plaka tanıma yok</span>',
 
     async enable() {
       if (!pts) {
@@ -261,13 +270,18 @@ export function registerCamerasLayer(ctx, registry) {
       const isHls = c.kind === 'hls' && !!c.stream;
       const bust = (u) => u + (u.includes('?') ? '&' : '?') + 't=' + Math.floor(Date.now() / 15000);
 
+      const wallBtnHtml = '<button id="vision-cam-add-wall" class="cam-live" style="margin-top:6px;background:rgba(0,255,170,.14);border-color:rgba(0,255,170,.45);color:#00ffaa">🧱 DUVARA EKLE (2×2 / 3×3)</button>';
       const html = isHls
         ? `<div style="margin:0 0 8px">
             <video id="vision-cam-video" class="cam-img" controls playsinline autoplay muted style="min-height:150px;max-height:210px;background:#000"></video>
             <div id="vision-cam-status" style="font-size:10px;color:#00ffaa;margin:-4px 0 6px;letter-spacing:.08em">HLS akışı bağlanıyor…</div>
             <button id="vision-cam-popout" class="cam-live">▶ BÜYÜK OYNATICIDA AÇ</button>
+            ${wallBtnHtml}
           </div>`
-        : `<img id="vision-cam-img" class="cam-img" alt="Canlı trafik kamerası" referrerpolicy="no-referrer" src="${escapeHtml(bust(c.image))}" />`;
+        : `<div style="margin:0 0 8px">
+            <img id="vision-cam-img" class="cam-img" alt="Canlı trafik kamerası" referrerpolicy="no-referrer" src="${escapeHtml(bust(c.image))}" />
+            ${wallBtnHtml}
+          </div>`;
 
       const rows = [
         ['Tür', isHls ? 'Canlı HLS (.m3u8)' : 'Anlık JPEG (15 sn)'],
@@ -287,10 +301,18 @@ export function registerCamerasLayer(ctx, registry) {
         rows,
         html,
         after() {
+          const addBtn = $('vision-cam-add-wall');
+          if (addBtn) {
+            addBtn.onclick = () => {
+              if (ctx.extras?.visionWall?.addCameraToWall) {
+                ctx.extras.visionWall.addCameraToWall(c);
+              }
+            };
+          }
           if (isHls) {
             const vid = $('vision-cam-video');
             const st = $('vision-cam-status');
-            mountInlineHls(vid, st, c.stream, c.name);
+            mountInlineHls(vid, st, c.stream);
             const pop = $('vision-cam-popout');
             if (pop) {
               pop.onclick = () => {
@@ -323,5 +345,10 @@ export function registerCamerasLayer(ctx, registry) {
     },
   });
 
-  return entry;
+  return {
+    entry,
+    getCameras() {
+      return [...camsById.values()];
+    },
+  };
 }
